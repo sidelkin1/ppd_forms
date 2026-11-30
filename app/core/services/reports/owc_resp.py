@@ -242,7 +242,7 @@ def _process_calculator(
     result = path / template.name
     wb = None
     try:
-        wb = openpyxl.load_workbook(template)
+        wb = openpyxl.load_workbook(template, rich_text=True)
         _fill_calculator(wb["Пересчет"], dfs["props"])
         _fill_depth(wb["Глубины"], dfs["depths"])
         save_workbook(wb, result)
@@ -260,7 +260,7 @@ def _process_analytics(
     result = path / template.name
     wb = None
     try:
-        wb = openpyxl.load_workbook(template)
+        wb = openpyxl.load_workbook(template, rich_text=True)
         _fill_analytics(wb["Лист1"], dfs["props"], well_test)
         save_workbook(wb, result)
     finally:
@@ -272,7 +272,7 @@ def _process_rn_vega(dfs: dict[str, pd.DataFrame], path: Path, template: Path):
     result = path / template.name
     wb = None
     try:
-        wb = openpyxl.load_workbook(template)
+        wb = openpyxl.load_workbook(template, rich_text=True)
         _fill_rn_vega(
             wb[_RN_VEGA_INTERPRETATION],
             wb[_RN_VEGA_PRESSURE_SHEET],

@@ -12,10 +12,9 @@ from .reservoirs import select_reservoir_ids
 def _perf_where() -> tuple[ColumnElement[bool], ...]:
     """Общие фильтры перфорации: ствол, пласт и активность на дату.
 
-    Открытый интервал хранится с ``close_date IS NULL``, поэтому активность
-    проверяется как ``comp_date <= on_date AND (close_date IS NULL OR
-    close_date >= on_date)`` — ``BETWEEN`` здесь отбросил бы открытые
-    интервалы.
+    Ветка ``close_date IS NULL`` оставлена как обратная совместимость:
+    по текущим данным OFM пустых ``close_date`` нет (открытые интервалы
+    закодированы сентинельной датой ``3000-01-03``).
     """
     return (
         WellPerforations.uwi == WellHdr.uwi,

@@ -21,7 +21,14 @@ def _select_base_uwi() -> Select:
 
 
 def _select_open_branch_uwi() -> ScalarSelect:
-    """UWI ствола с открытой на дату исследования перфорацией."""
+    """UWI ствола с открытой на дату исследования перфорацией.
+
+    Активность проверяется как ``comp_date <= end_date AND
+    close_date >= end_date``. Ветка ``close_date IS NULL`` оставлена как
+    обратная совместимость: по текущим данным OFM пустых ``close_date``
+    нет (открытые интервалы закодированы сентинельной датой
+    ``3000-01-03``).
+    """
     base = _select_base_uwi().subquery()
     branch = aliased(WellHdr)
     return (

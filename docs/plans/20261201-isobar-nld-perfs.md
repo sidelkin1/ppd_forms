@@ -79,11 +79,11 @@
 - Modify: `app/core/services/reports/isobar/workbook.py`
 - Modify: `tests/integration/test_reports.py`
 
-- [ ] Добавить `IsobarStatus.nld.value` в `SYNTHETIC_STATUS_COLORS` с красным ARGB `FFFF0000`.
-- [ ] Использовать существующий `_mark_synthetic_status()` без отдельной ветки для НЛД; обновить его docstring с учётом третьего синтетического статуса.
-- [ ] В `test_isobar_report` проверить для НЛД значение `[НЛД]` в колонке `G`, курсивный шрифт и красный цвет; сохранить проверку характера работы и пустых `p_tr/p_bhp`.
-- [ ] Проверить, что строка обычной открытой перфорации сохраняет существующее оформление `[открыт. перф.]` синим курсивом, а утверждения для фонда и `стар. ствол` не изменились.
-- [ ] Запустить `uv run pytest tests/integration/test_reports.py -k isobar`, затем полный `uv run pytest`; все тесты должны пройти перед Task 3.
+- [x] Добавить `IsobarStatus.nld.value` в `SYNTHETIC_STATUS_COLORS` с красным ARGB `FFFF0000`.
+- [x] Использовать существующий `_mark_synthetic_status()` без отдельной ветки для НЛД; обновить его docstring с учётом третьего синтетического статуса.
+- [x] В `test_isobar_report` проверить для НЛД значение `[НЛД]` в колонке `G`, курсивный шрифт и красный цвет; сохранить проверку характера работы и пустых `p_tr/p_bhp`.
+- [x] Проверить, что строка обычной открытой перфорации сохраняет существующее оформление `[открыт. перф.]` синим курсивом, а утверждения для фонда и `стар. ствол` не изменились.
+- [x] Запустить `uv run pytest tests/integration/test_reports.py -k isobar`, затем полный `uv run pytest`; все тесты должны пройти перед Task 3.
 
 ### Task 3: Verify acceptance criteria
 

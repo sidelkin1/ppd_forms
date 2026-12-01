@@ -580,19 +580,25 @@ async def test_isobar_report(
     assert ws["AE5"].value is None
     assert ws["AH5"].value == pytest.approx(80.0)
 
-    # W6: ствол с открытым НЛД-интервалом; давлений техрежима нет
+    # W6: ствол с открытым НЛД-интервалом; давлений техрежима нет.
+    # Статус синтетический: в скобках, курсивом и красным.
     assert ws["E6"].value == "W6"
     assert ws["F6"].value == "неф"
-    assert ws["G6"].value == "НЛД"
+    assert ws["G6"].value == "[НЛД]"
+    assert ws["G6"].font.italic is True
+    assert ws["G6"].font.color.rgb == "FFFF0000"
     assert ws["I6"].value is None
     assert ws["J6"].value is None
     assert ws["O6"].value is None
     assert ws["AH6"].value == pytest.approx(90.0)
 
-    # W7: обычная открытая перфорация без строки в фонде
+    # W7: обычная открытая перфорация без строки в фонде.
+    # Статус синтетический: в скобках, курсивом и синим.
     assert ws["E7"].value == "W7"
     assert ws["F7"].value == "наг"
     assert ws["G7"].value == "[открыт. перф.]"
+    assert ws["G7"].font.italic is True
+    assert ws["G7"].font.color.rgb == "FF2E75B6"
     assert ws["I7"].value is None
     assert ws["J7"].value is None
     assert ws["O7"].value is None

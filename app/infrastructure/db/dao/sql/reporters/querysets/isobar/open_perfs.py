@@ -5,7 +5,7 @@
 ``открыт. перф.``.
 """
 
-from sqlalchemy import bindparam, func, select
+from sqlalchemy import bindparam, func, or_, select
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.selectable import Subquery
 
@@ -49,7 +49,12 @@ def select_open_wellbores() -> Subquery:
             WellPerforations.comp_date <= bindparam("on_date"),
             WellPerforations.close_date.is_(None)
             | (WellPerforations.close_date >= bindparam("on_date")),
-            WellPerforations.comp_type.not_in(NLD_COMP_TYPES),
+            # `NOT IN` вернул бы NULL для пустого comp_type и молча выкинул
+            # такой интервал из выборки — сохраняем поведение без фильтра.
+            or_(
+                WellPerforations.comp_type.is_(None),
+                WellPerforations.comp_type.not_in(NLD_COMP_TYPES),
+            ),
         )
         .distinct()
         .subquery("open_wellbores")

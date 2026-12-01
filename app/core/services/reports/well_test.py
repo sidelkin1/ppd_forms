@@ -484,7 +484,7 @@ def _process_data(
     tests = _concat_tests(dfs["tests"], results, dfs["perfs"])
     neighb_tests = _add_distance(dfs["neighb_tests"], dfs["neighbs"])
     try:
-        wb = openpyxl.load_workbook(template)
+        wb = openpyxl.load_workbook(template, rich_text=True)
         _fill_data_sheet(wb, dfs["gtms"], tests, neighb_tests)
         _fill_report_sheet(wb, results, tests, dfs["pvt"], dfs["gtms"], arrow)
         save_workbook(wb, result)

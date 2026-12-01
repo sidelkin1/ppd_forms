@@ -184,7 +184,7 @@ def _fill_template(
 ) -> None:
     result = path / template.name
     try:
-        wb = openpyxl.load_workbook(template, keep_vba=True)
+        wb = openpyxl.load_workbook(template, keep_vba=True, rich_text=True)
         ws = wb["MB_simple"]
         _fill_parameters(ws, init_resp, oil_fvf)
         calc_range = CellRange(_RANGE_CALC_RESP)

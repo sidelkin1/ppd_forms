@@ -8,6 +8,7 @@ from typing import Any
 
 import openpyxl
 import pandas as pd
+from openpyxl.cell.rich_text import CellRichText
 from openpyxl.formula.translate import Translator
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
@@ -29,6 +30,21 @@ from .diagnostics import write_diagnostics
 from .preparation import prepare_dataframe, prepare_tests
 
 
+def _cell_text(value: Any) -> str | None:
+    """Текст ячейки шаблона, включая форматированные фрагменты.
+
+    Шаблон читается с ``rich_text=True``, поэтому ячейка с выделением
+    приходит как ``CellRichText`` — список фрагментов, а не ``str``.
+    Без приведения такая ячейка выглядела бы «не формулой» и отчёт
+    падал бы на проверке обязательных колонок.
+    """
+    if isinstance(value, CellRichText):
+        return str(value)
+    if isinstance(value, str):
+        return value
+    return None
+
+
 def _template_formulas(ws: Worksheet) -> dict[int, str]:
     """Формулы из строки-образца шаблона: номер колонки → формула.
 
@@ -37,8 +53,8 @@ def _template_formulas(ws: Worksheet) -> dict[int, str]:
     """
     formulas: dict[int, str] = {}
     for column in range(1, LAST_COLUMN + 1):
-        value = ws.cell(FIRST_ROW, column).value
-        if not isinstance(value, str) or not value.startswith("="):
+        value = _cell_text(ws.cell(FIRST_ROW, column).value)
+        if value is None or not value.startswith("="):
             continue
         if column in SKIP_FORMULA_COLUMNS:
             continue
@@ -102,8 +118,8 @@ def _copy_styles(
 def _mark_synthetic_status(cell: Any, color: str) -> None:
     """Синтетическое состояние: скобки, курсив и свой цвет.
 
-    Так «стар. ствол» и «открыт. перф.» (состояния, которых нет в
-    справочнике) видно на фоне обычных состояний скважины. Шрифт
+    Так «стар. ствол», «НЛД» и «открыт. перф.» (состояния, которых нет
+    в справочнике) видно на фоне обычных состояний скважины. Шрифт
     копируется целиком: подчёркивание и прочее оформление шаблона
     сохраняются.
     """
@@ -152,7 +168,7 @@ def _fill_workbook(
     """
     timings: dict[str, float] = {}
     start = time.perf_counter()
-    wb = openpyxl.load_workbook(template, keep_vba=True)
+    wb = openpyxl.load_workbook(template, keep_vba=True, rich_text=True)
     timings["time_load"] = round(time.perf_counter() - start, 1)
     try:
         if SHEET not in wb.sheetnames:

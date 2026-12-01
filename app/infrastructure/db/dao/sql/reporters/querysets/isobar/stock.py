@@ -1,3 +1,13 @@
+"""Итоговая выборка фонда сводной «Изобары».
+
+Объединяет три источника стволов: история фонда, открытые НЛД-интервалы
+и обычные открытые перфорации (``open_perfs``). При совпадении тройки
+«скважина, базовый объект, ствол» побеждает источник с меньшим
+приоритетом: фонд (0) → НЛД (1) → открытая перфорация (2). Давления
+техрежима выделены в ``tr_data`` и склеиваются только с текущими
+стволами фонда.
+"""
+
 from typing import Any
 
 from sqlalchemy import (
@@ -21,15 +31,15 @@ from app.infrastructure.db.models.ofm.codes import DictG
 from app.infrastructure.db.models.ofm.udmurtneft_n import (
     Reservoir2,
     ResPty,
-    TmpWellNgOis2,
-    TmpWellOpOis2,
     WellHdr,
-    WellPerforations,
     WellStockHist,
     WellStockHistExt,
 )
 
 from .common import base_reservoir_id, cid_column
+from .nld_perfs import select_nld_wellbores
+from .open_perfs import select_open_wellbores
+from .tr_data import select_tmp_pressures
 
 _SLOTS = ("1", "2", "3")
 _STOCK_COLUMNS = (
@@ -44,57 +54,36 @@ _STOCK_COLUMNS = (
     "p_init",
     "p_bubble",
 )
-
-
-def _select_open_wellbores() -> Subquery:
-    """Стволы с открытой на дату отчёта перфорацией.
-
-    Берутся все такие тройки «скважина, базовый объект, ствол»: часть из
-    них уже есть в фонде (тогда даёт историю), остальные добавятся со
-    состоянием «открыт. перф.» — в фонде ОФМ их почему-то нет, хотя
-    перфорация открыта.
-    """
-    branch = aliased(WellHdr)
-    return (
-        select(
-            func.coalesce(branch.parent_uwi, branch.uwi).label("uwi"),
-            base_reservoir_id().label("reservoir_id"),
-            branch.uwi.label("bs_uwi"),
-            WellPerforations.layer_id.label("raw_reservoir_id"),
-        )
-        .select_from(WellPerforations)
-        .join(branch, branch.uwi == WellPerforations.uwi)
-        .join(DictG, DictG.id == WellPerforations.layer_id)
-        .where(
-            WellPerforations.comp_date <= bindparam("on_date"),
-            WellPerforations.close_date.is_(None)
-            | (WellPerforations.close_date >= bindparam("on_date")),
-        )
-        .distinct()
-        .subquery("open_wellbores")
-    )
+# приоритет источника при совпадении ключа ствола
+_FUND = 0
+_NLD = 1
+_OPEN_PERF = 2
 
 
 def _select_wellbores() -> Subquery:
-    """Стволы фонда: текущие, прежние и с открытой перфорацией.
+    """Стволы фонда, НЛД и открытой перфорации с приоритетом источника.
 
     По каждой тройке «скважина, объект работы, ствол» берём последнюю
-    дату: она равна дате фонда у текущего ствола и более ранняя у прежних.
-    Объект резолвится к базовому (``mr`` → id), иначе смена объекта на
-    ИЖВ и обратно давала бы лишние прежние стволы.
+    дату истории фонда: она равна дате фонда у текущего ствола и более
+    ранняя у прежних. Объект резолвится к базовому (``mr`` → id), иначе
+    смена объекта на ИЖВ и обратно давала бы лишние прежние стволы.
 
-    К истории добавляются стволы с открытой на дату отчёта перфорацией,
-    которых в фонде нет: у них нет последней даты, состояние
-    «открыт. перф.» (``open_perf = 1``). Дубли снимаются группировкой:
-    если ствол есть в истории, берётся её дата, а ``open_perf`` остаётся 1.
+    К истории добавляются стволы с открытыми НЛД-интервалами и стволы с
+    обычной открытой на дату отчёта перфорацией, которых в фонде нет: у
+    них нет последней даты, а приоритет источника выше. Если тройка есть
+    в нескольких источниках, побеждает меньший приоритет: фонд → НЛД →
+    открытая перфорация. ``last_date`` берётся максимумом только из ветки
+    фонда — у НЛД и открытых перфораций своей даты нет.
 
-    ``raw_reservoir_id`` — исходный ``ora{n}`` (для перфораций — ``layer_id``):
-    ключ склейки с ``reservoir2`` (PVT) и техрежимом, где объект хранится в
-    кодировке месторождения. Для текущего ствола (слот на дату фонда)
-    предпочитается базовый объект (``raw_reservoir_id == reservoir_id``):
-    у ИЖВ в ``reservoir2`` и техрежиме бывают отдельные записи с другими
-    значениями. Для прежнего ствола берётся ``ora`` последней записи по
-    дате — базовый или ИЖВ, без предпочтения.
+    ``raw_reservoir_id`` — исходный ``ora{n}`` (для перфораций —
+    ``layer_id``): ключ склейки с ``reservoir2`` (PVT) и техрежимом, где
+    объект хранится в кодировке месторождения. Для текущего ствола (слот
+    на дату фонда) предпочитается базовый объект (``raw_reservoir_id ==
+    reservoir_id``): у ИЖВ в ``reservoir2`` и техрежиме бывают отдельные
+    записи с другими значениями. Для прежнего ствола берётся ``ora``
+    последней записи по дате — базовый или ИЖВ, без предпочтения. При
+    победе НЛД или открытой перфорации ``raw_reservoir_id`` берётся из
+    победившего источника.
     """
     stock_date: Any = bindparam("stock_date")
     parts = []
@@ -118,12 +107,12 @@ def _select_wellbores() -> Subquery:
             )
         )
     history = union_all(*parts).subquery("history")
-    opened_wellbores = _select_open_wellbores()
-    # Для каждой тройки берём последнюю запись по дате. Приоритет базового
-    # объекта действует только среди слотов на stock_date: техрежим хранит
-    # текущее имя, и при обоих слотах надо брать базовое, а не ИЖВ. Для
-    # прежних стволов берём raw последней записи — базовый или ИЖВ. Три
-    # уровня сортировки дают детерминированный выбор при равных датах.
+    # Для каждой тройки берём последнюю запись фонда по дате. Приоритет
+    # базового объекта действует только среди слотов на stock_date:
+    # техрежим хранит текущее имя, и при обоих слотах надо брать базовое,
+    # а не ИЖВ. Для прежних стволов берём raw последней записи — базовый
+    # или ИЖВ. Три уровня сортировки дают детерминированный выбор при
+    # равных датах.
     on_stock = history.c.status_date == stock_date
     base_flag = history.c.raw_reservoir_id == history.c.reservoir_id
     grouped_ranked = select(
@@ -132,7 +121,6 @@ def _select_wellbores() -> Subquery:
         history.c.raw_reservoir_id,
         history.c.bs_uwi,
         history.c.status_date.label("last_date"),
-        literal(0).label("open_perf"),
         func.row_number()
         .over(
             partition_by=(
@@ -150,60 +138,91 @@ def _select_wellbores() -> Subquery:
         )
         .label("rn"),
     ).subquery("grouped_ranked")
-    grouped = select(
+    fund = select(
         grouped_ranked.c.uwi,
         grouped_ranked.c.reservoir_id,
         grouped_ranked.c.raw_reservoir_id,
         grouped_ranked.c.bs_uwi,
         grouped_ranked.c.last_date,
-        grouped_ranked.c.open_perf,
+        literal(_FUND).label("source"),
     ).where(grouped_ranked.c.rn == 1)
+    nld_wellbores = select_nld_wellbores()
+    nld = select(
+        nld_wellbores.c.uwi,
+        nld_wellbores.c.reservoir_id,
+        nld_wellbores.c.raw_reservoir_id,
+        nld_wellbores.c.bs_uwi,
+        cast(null(), Date).label("last_date"),
+        literal(_NLD).label("source"),
+    ).select_from(nld_wellbores)
+    opened_wellbores = select_open_wellbores()
     opened = select(
         opened_wellbores.c.uwi,
         opened_wellbores.c.reservoir_id,
         opened_wellbores.c.raw_reservoir_id,
         opened_wellbores.c.bs_uwi,
         cast(null(), Date).label("last_date"),
-        literal(1).label("open_perf"),
+        literal(_OPEN_PERF).label("source"),
     ).select_from(opened_wellbores)
-    combined = union_all(grouped, opened).subquery("combined")
+    combined = union_all(fund, nld, opened).subquery("combined")
+    key = (combined.c.uwi, combined.c.reservoir_id, combined.c.bs_uwi)
+    # Победитель — строка с наименьшим приоритетом источника; при равном
+    # приоритете порядок доводится до однозначного, чтобы результат был
+    # воспроизводим между запусками. last_date — максимум по тройке: своя
+    # дата есть только у фонда, поэтому она и останется.
+    ranked = select(
+        combined.c.uwi,
+        combined.c.reservoir_id,
+        combined.c.raw_reservoir_id,
+        combined.c.bs_uwi,
+        combined.c.source,
+        func.max(combined.c.last_date)
+        .over(partition_by=key)
+        .label("last_date"),
+        func.row_number()
+        .over(
+            partition_by=key,
+            order_by=(
+                combined.c.source,
+                combined.c.last_date.desc(),
+                combined.c.raw_reservoir_id.desc(),
+            ),
+        )
+        .label("rn"),
+    ).subquery("ranked")
     return (
         select(
-            combined.c.uwi,
-            combined.c.reservoir_id,
-            combined.c.bs_uwi,
-            func.max(combined.c.last_date).label("last_date"),
-            # приоритет фонду (open_perf = 0) над открытой перфорацией
-            func.coalesce(
-                func.max(
-                    case(
-                        (
-                            combined.c.open_perf == 0,
-                            combined.c.raw_reservoir_id,
-                        )
-                    )
-                ),
-                func.max(combined.c.raw_reservoir_id),
-            ).label("raw_reservoir_id"),
-            func.max(combined.c.open_perf).label("open_perf"),
+            ranked.c.uwi,
+            ranked.c.reservoir_id,
+            ranked.c.bs_uwi,
+            ranked.c.last_date,
+            ranked.c.raw_reservoir_id,
+            ranked.c.source,
         )
-        .group_by(combined.c.uwi, combined.c.reservoir_id, combined.c.bs_uwi)
+        .where(ranked.c.rn == 1)
         .subquery("wellbores")
     )
 
 
 def _select_stock() -> Select:
-    """Текущий фонд и прежние стволы тех же объектов одной выборкой.
+    """Текущий фонд, НЛД, прежние стволы и открытые перфорации.
 
     Признак текущего ствола — последняя дата, совпадающая с датой фонда.
-    Справочники и PVT подключаются через LEFT JOIN: объект мог уйти из
-    актуального справочника, и тогда строка остаётся без PVT-свойств.
+    Состояние назначается строго по приоритету источника: актуальная
+    запись фонда сохраняет состояние ОФМ, прежний ствол фонда получает
+    «стар. ствол», затем идут «НЛД» и «открыт. перф.». Справочники и PVT
+    подключаются через LEFT JOIN: объект мог уйти из актуального
+    справочника, и тогда строка остаётся без PVT-свойств.
+
+    Характер работы (``type_``) у НЛД и открытой перфорации берётся из
+    состояния скважины на дату фонда — через ``coalesce(last_date,
+    stock_date)``, как и раньше для открытой перфорации.
     """
     wellbores = _select_wellbores()
     reservoir = func.udmurtneft_n.dg_des(wellbores.c.reservoir_id)
-    # «открыт. перф.» — ствол, которого нет в фонде, но перфорация открыта
     is_current = wellbores.c.last_date == bindparam("stock_date")
-    has_open_perf = wellbores.c.open_perf == 1
+    is_fund = wellbores.c.source == _FUND
+    is_nld = wellbores.c.source == _NLD
     branch = aliased(WellHdr)
     parent = aliased(WellHdr)
     return (
@@ -219,11 +238,12 @@ def _select_stock() -> Select:
             func.udmurtneft_n.dg_sdes(WellStockHist.prod_class).label("type_"),
             case(
                 (
-                    is_current,
+                    and_(is_fund, is_current),
                     func.udmurtneft_n.dg_sdes(WellStockHist.status),
                 ),
-                (has_open_perf, literal(IsobarStatus.open_perf.value)),
-                else_=literal(IsobarStatus.old_wellbore.value),
+                (is_fund, literal(IsobarStatus.old_wellbore.value)),
+                (is_nld, literal(IsobarStatus.nld.value)),
+                else_=literal(IsobarStatus.open_perf.value),
             ).label("status"),
             ResPty.initial_layer_pressure.label("p_init"),
             ResPty.bubble_point_pressure.label("p_bubble"),
@@ -239,8 +259,8 @@ def _select_stock() -> Select:
             WellStockHist,
             and_(
                 WellStockHist.uwi == wellbores.c.uwi,
-                # у ствола с открытой перфорацией своей даты нет — берём
-                # характер работы из текущего состояния скважины
+                # у ствола с открытой перфорацией или НЛД своей даты нет —
+                # берём характер работы из текущего состояния скважины
                 WellStockHist.status_date
                 == func.coalesce(
                     wellbores.c.last_date, bindparam("stock_date")
@@ -264,50 +284,12 @@ def _select_stock() -> Select:
     )
 
 
-def _select_tmp_pressures() -> Subquery:
-    """Давления техрежима, по строке на скважину и объект работы.
-
-    WELLOP приоритетнее WELLNG. Предварительная агрегация нужна, чтобы
-    Oracle выбрал hash join: join фонда к сырым TMP-таблицам идёт ~10 с.
-    """
-    wellop = select(
-        TmpWellOpOis2.uwi.label("uwi"),
-        func.lower(TmpWellOpOis2.layer_id).label("layer_id"),
-        TmpWellOpOis2.shut_pressure.label("shut"),
-        TmpWellOpOis2.flow_pressure.label("flow"),
-        literal(0).label("src"),
-    ).where(TmpWellOpOis2.official_date == bindparam("on_date"))
-    wellng = select(
-        TmpWellNgOis2.uwi.label("uwi"),
-        func.lower(TmpWellNgOis2.layer_id).label("layer_id"),
-        TmpWellNgOis2.layer_shut_pressure.label("shut"),
-        TmpWellNgOis2.layer_flow_pressure.label("flow"),
-        literal(1).label("src"),
-    ).where(TmpWellNgOis2.official_date == bindparam("on_date"))
-    tmp = union_all(wellop, wellng).subquery("tmp")
-    return (
-        select(
-            tmp.c.uwi,
-            tmp.c.layer_id,
-            func.coalesce(
-                func.max(case((tmp.c.src == 0, tmp.c.shut))),
-                func.max(case((tmp.c.src == 1, tmp.c.shut))),
-            ).label("p_tr"),
-            func.coalesce(
-                func.max(case((tmp.c.src == 0, tmp.c.flow))),
-                func.max(case((tmp.c.src == 1, tmp.c.flow))),
-            ).label("p_bhp"),
-        )
-        .group_by(tmp.c.uwi, tmp.c.layer_id)
-        .subquery("tmp_pressures")
-    )
-
-
 def select_stock() -> Select:
     """Фонд со всеми стволами объектов, PVT-свойства и давления.
 
-    В фонд входят текущие стволы объектов, все прежние («стар. ствол») и
-    стволы с открытой перфорацией, которых в фонде нет («открыт. перф.»).
+    В фонд входят текущие стволы объектов, все прежние («стар. ствол»),
+    стволы с открытым НЛД-интервалом («НЛД») и стволы с открытой
+    перфорацией, которых в фонде нет («открыт. перф.»).
     """
     stock = _select_stock().subquery("stock")
     stock_keys = select(
@@ -316,13 +298,17 @@ def select_stock() -> Select:
             "reservoir_lower"
         ),
     ).subquery("stock_keys")
-    pressures = _select_tmp_pressures()
-    # техрежим склеивается только с текущими стволами: у прежних стволов
-    # и стволов с открытой перфорацией case ниже оставляет p_tr и p_bhp
-    # пустыми (NULL). Склейка идёт по исходному ora на дату фонда —
+    pressures = select_tmp_pressures()
+    # техрежим склеивается только с текущими стволами: у прежних стволов,
+    # НЛД и стволов с открытой перфорацией case ниже оставляет p_tr и
+    # p_bhp пустыми (NULL). Склейка идёт по исходному ora на дату фонда —
     # техрежим хранит объект текстом, и это описание совпадает с ним.
     is_current = ~func.coalesce(stock_keys.c.status, "").in_(
-        (IsobarStatus.old_wellbore.value, IsobarStatus.open_perf.value)
+        (
+            IsobarStatus.old_wellbore.value,
+            IsobarStatus.nld.value,
+            IsobarStatus.open_perf.value,
+        )
     )
     return (
         select(

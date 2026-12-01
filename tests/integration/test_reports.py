@@ -509,8 +509,8 @@ async def test_isobar_report(
     assert book.exists()
     wb = load_workbook(book)
     ws = wb[ISOBAR_SHEET]
-    assert ws.max_row == 5
-    assert ws.auto_filter.ref == "A1:BB5"
+    assert ws.max_row == 7
+    assert ws.auto_filter.ref == "A1:BB7"
 
     # W1: старые значения в J-N, квартальный замер обновил O-Q и AC-AE
     assert ws["C2"].value == "F1"
@@ -579,6 +579,30 @@ async def test_isobar_report(
     assert ws["AD5"].value is None
     assert ws["AE5"].value is None
     assert ws["AH5"].value == pytest.approx(80.0)
+
+    # W6: ствол с открытым НЛД-интервалом; давлений техрежима нет.
+    # Статус синтетический: в скобках, курсивом и красным.
+    assert ws["E6"].value == "W6"
+    assert ws["F6"].value == "неф"
+    assert ws["G6"].value == "[НЛД]"
+    assert ws["G6"].font.italic is True
+    assert ws["G6"].font.color.rgb == "FFFF0000"
+    assert ws["I6"].value is None
+    assert ws["J6"].value is None
+    assert ws["O6"].value is None
+    assert ws["AH6"].value == pytest.approx(90.0)
+
+    # W7: обычная открытая перфорация без строки в фонде.
+    # Статус синтетический: в скобках, курсивом и синим.
+    assert ws["E7"].value == "W7"
+    assert ws["F7"].value == "наг"
+    assert ws["G7"].value == "[открыт. перф.]"
+    assert ws["G7"].font.italic is True
+    assert ws["G7"].font.color.rgb == "FF2E75B6"
+    assert ws["I7"].value is None
+    assert ws["J7"].value is None
+    assert ws["O7"].value is None
+    assert ws["AH7"].value == pytest.approx(100.0)
     wb.close()
 
     state_misses = result / "СВОДНЫЙ_ИЗОБАРЫ_01.10.2026_нет_данных_гдис.csv"

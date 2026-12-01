@@ -17,9 +17,9 @@ def _select_well_uwi() -> Select:
 
 
 def _select_well_uwi_with_open_perf() -> ScalarSelect:
-    # BETWEEN отбросил бы открытые интервалы (close_date IS NULL),
-    # поэтому активность на дату проверяется явным условием —
-    # как в owc_resp/perfs.py (_perf_where).
+    # Ветка close_date IS NULL оставлена как обратная совместимость:
+    # по текущим данным OFM пустых close_date нет (открытые интервалы
+    # закодированы сентинельной датой 3000-01-03).
     subq = _select_well_uwi().subquery()
     return (
         select(func.max(WellPerforations.uwi).label("uwi"))

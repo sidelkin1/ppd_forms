@@ -91,5 +91,6 @@ LOST_COLUMNS = (
 # остальных, пишем в скобках, курсивом и своим цветом.
 SYNTHETIC_STATUS_COLORS = {
     IsobarStatus.old_wellbore.value: "FF808080",  # серый
+    IsobarStatus.nld.value: "FFFF0000",  # красный
     IsobarStatus.open_perf.value: "FF2E75B6",  # синий
 }

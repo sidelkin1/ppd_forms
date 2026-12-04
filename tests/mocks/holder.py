@@ -54,12 +54,14 @@ class HolderMock(HolderDAO):
     def owc_resp_reporter(self) -> reporters.OwcRespReporter:
         return OwcRespMock(
             self.kwargs["ofm_pool"],
-            self.kwargs.get("empty_depths", False),
-            self.kwargs.get("empty_rates", False),
-            self.kwargs.get("empty_water_compressibility", False),
-            self.kwargs.get("empty_optional", False),
-            self.kwargs.get("missing_bottom_perf", False),
-            self.kwargs.get("empty_frac", False),
+            empty_depths=self.kwargs.get("empty_depths", False),
+            empty_rates=self.kwargs.get("empty_rates", False),
+            empty_water_compressibility=self.kwargs.get(
+                "empty_water_compressibility", False
+            ),
+            empty_optional=self.kwargs.get("empty_optional", False),
+            missing_bottom_perf=self.kwargs.get("missing_bottom_perf", False),
+            empty_frac=self.kwargs.get("empty_frac", False),
         )
 
     @property

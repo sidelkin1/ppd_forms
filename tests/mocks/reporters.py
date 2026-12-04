@@ -188,12 +188,14 @@ class OwcRespMock(OwcRespReporter):
         empty_water_compressibility: bool = False,
         empty_optional: bool = False,
         missing_bottom_perf: bool = False,
+        empty_frac: bool = False,
     ) -> None:
         self.empty_depths = empty_depths
         self.empty_rates = empty_rates
         self.empty_water_compressibility = empty_water_compressibility
         self.empty_optional = empty_optional
         self.missing_bottom_perf = missing_bottom_perf
+        self.empty_frac = empty_frac
 
     def _optional(self, value: Any) -> Any:
         """Необязательное свойство: пусто, если OFM его не отдал."""
@@ -238,6 +240,12 @@ class OwcRespMock(OwcRespReporter):
                     None if self.missing_bottom_perf else self._optional(130.0)
                 ],
                 "well_radius": [self._optional(0.08)],
+                # ГРП: None, если событий нет или OFM его не отдал
+                "latest_frac_date": [
+                    None
+                    if self.empty_frac or self.empty_optional
+                    else pd.Timestamp(2024, 6, 15)
+                ],
                 "oil_rate": [rate if rates_missing else 12.0],
                 "liq_rate": [rate if rates_missing else 30.0],
                 "watercut": [rate if rates_missing else 20.0],

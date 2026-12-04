@@ -78,18 +78,18 @@
 - Modify: `tests/mocks/holder.py`
 - Modify: `tests/integration/test_reports.py`
 
-- [ ] В `app/core/services/reports/owc_resp.py` добавить константы в блок `_RN_VEGA_*` вверху модуля: `_RN_VEGA_FRAC_RESERVOIRS = "C21"` и `_RN_VEGA_LATEST_FRAC_DATE = "C22"`.
-- [ ] Добавить приватную функцию `_write_frac_info(ws: Worksheet, latest_frac_date: Any) -> None` (разместить в блоке приватных функций до `owc_resp_report`):
+- [x] В `app/core/services/reports/owc_resp.py` добавить константы в блок `_RN_VEGA_*` вверху модуля: `_RN_VEGA_FRAC_RESERVOIRS = "C21"` и `_RN_VEGA_LATEST_FRAC_DATE = "C22"`.
+- [x] Добавить приватную функцию `_write_frac_info(ws: Worksheet, latest_frac_date: Any) -> None` (разместить в блоке приватных функций до `owc_resp_report`):
   - если `pd.isna(latest_frac_date)` — оставить `C21` и `C22` пустыми (`None`);
   - иначе — записать в `C21` пометку `н/д` через `_write_no_data(ws[_RN_VEGA_FRAC_RESERVOIRS])` (жирный красный, сигнал ручного заполнения списка пластов с ГРП), а в `C22` — `pd.Timestamp(latest_frac_date).date()`.
-- [ ] Вызвать `_write_frac_info(ws, props["latest_frac_date"].item())` внутри `_fill_rn_vega()`; не изменять `_fill_calculator()` и `_fill_analytics()`.
-- [ ] В `tests/mocks/reporters.py` расширить `OwcRespMock` параметром `empty_frac: bool = False` и колонкой `"latest_frac_date"` (непустая дата, например `pd.Timestamp(2024, 6, 15)`, по умолчанию и `None` при `empty_frac` или `empty_optional`); пробросить `empty_frac` через `HolderMock.owc_resp_reporter` в `tests/mocks/holder.py`.
-- [ ] Обновить `tests/integration/test_reports.py`:
+- [x] Вызвать `_write_frac_info(ws, props["latest_frac_date"].item())` внутри `_fill_rn_vega()`; не изменять `_fill_calculator()` и `_fill_analytics()`.
+- [x] В `tests/mocks/reporters.py` расширить `OwcRespMock` параметром `empty_frac: bool = False` и колонкой `"latest_frac_date"` (непустая дата, например `pd.Timestamp(2024, 6, 15)`, по умолчанию и `None` при `empty_frac` или `empty_optional`); пробросить `empty_frac` через `HolderMock.owc_resp_reporter` в `tests/mocks/holder.py`.
+- [x] Обновить `tests/integration/test_reports.py`:
   - в `test_owc_resp_report` для `WellTest.complex` проверить `interpretation["C21"].value == _NO_DATA`, жирный красный шрифт (`font.bold is True`, `font.color.rgb == _NO_DATA_COLOR`) и `interpretation["C22"].value.date() == date(2024, 6, 15)`;
   - добавить `test_owc_resp_report_without_frac` с `empty_frac=True`: проверить, что `interpretation["C21"].value is None` и `interpretation["C22"].value is None`, а остальные ячейки (включая `C16`) заполнены;
   - в `test_owc_resp_report_has_no_empty_cells` (с `empty_optional=True`) проверить, что `interpretation["C21"].value is None` и `interpretation["C22"].value is None`, и добавить `"C21"`, `"C22"` в множество допустимо пустых ячеек листа «Интерпретация» рядом с `"C9"`.
-- [ ] Выполнить реальный сквозной прогон `owc_resp_report` (`WellTest.complex`) на данных Oracle/OFM через контейнер `oraclelinux:8` для скважины с ГРП и скважины без ГРП, проверив значения и оформление ячеек `C16`, `C21`, `C22` в сгенерированном `rn_vega_template.xlsx`.
-- [ ] Запустить `uv run pytest tests/integration/test_reports.py -k owc_resp` и полный `uv run pytest`; все тесты должны пройти перед Task 3.
+- [x] Выполнить реальный сквозной прогон `owc_resp_report` (`WellTest.complex`) на данных Oracle/OFM через контейнер `oraclelinux:8` для скважины с ГРП и скважины без ГРП, проверив значения и оформление ячеек `C16`, `C21`, `C22` в сгенерированном `rn_vega_template.xlsx`.
+- [x] Запустить `uv run pytest tests/integration/test_reports.py -k owc_resp` и полный `uv run pytest`; все тесты должны пройти перед Task 3.
 
 ### Task 3: Verify acceptance criteria
 

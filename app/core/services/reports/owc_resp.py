@@ -86,6 +86,8 @@ _RN_VEGA_DEPTH = "C17"
 _RN_VEGA_PERF_INTERVAL = "C18"
 _RN_VEGA_TOP_PERF = "C19"
 _RN_VEGA_TOP_PERF_OFFSET = "C20"
+_RN_VEGA_FRAC_RESERVOIRS = "C21"
+_RN_VEGA_LATEST_FRAC_DATE = "C22"
 _RN_VEGA_ELEVATION = "C23"
 _RN_VEGA_WELL_STATUS = "C25"
 _RN_VEGA_BHP = "C27"
@@ -153,6 +155,23 @@ def _write_perf_interval(cell: Cell, top_perf: Any, bottom_perf: Any) -> None:
         _write_no_data(cell)
     else:
         cell.value = f"{top_perf}-{bottom_perf}"
+
+
+def _write_frac_info(ws: Worksheet, latest_frac_date: Any) -> None:
+    """Заполнить ячейки ГРП; без ГРП обе остаются пустыми.
+
+    Перечень пластов с ГРП из OFM пока не извлекается, поэтому при
+    наличии ГРП в C21 пишется «н/д» жирным красным — сигнал дозаполнить
+    вручную, — а в C22 — дата последнего ГРП.
+    """
+    if pd.isna(latest_frac_date):
+        ws[_RN_VEGA_FRAC_RESERVOIRS].value = None
+        ws[_RN_VEGA_LATEST_FRAC_DATE].value = None
+    else:
+        _write_no_data(ws[_RN_VEGA_FRAC_RESERVOIRS])
+        ws[_RN_VEGA_LATEST_FRAC_DATE].value = pd.Timestamp(
+            latest_frac_date
+        ).date()
 
 
 def _fill_calculator(ws: Worksheet, props: pd.DataFrame) -> None:
@@ -268,6 +287,7 @@ def _fill_rn_vega(ws: Worksheet, pressure_ws: Worksheet, props: pd.DataFrame):
     _write_perf_interval(ws[_RN_VEGA_PERF_INTERVAL], top_perf, bottom_perf)
     _write_value(ws[_RN_VEGA_TOP_PERF], top_perf)
     _write_value(ws[_RN_VEGA_TOP_PERF_OFFSET], props["top_perf_offset"].item())
+    _write_frac_info(ws, props["latest_frac_date"].item())
     _write_value(ws[_RN_VEGA_ELEVATION], props["elevation"].item())
     _write_value(ws[_RN_VEGA_WELL_STATUS], props["well_status"].item())
     _write_value(ws[_RN_VEGA_BHP], props["tr_bhp"].item())

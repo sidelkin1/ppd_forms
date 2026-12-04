@@ -446,6 +446,12 @@ async def test_owc_resp_report(
         assert interpretation["C18"].value == "100.0-130.0"
         assert interpretation["C19"].value == pytest.approx(100.0)
         assert interpretation["C20"].value == pytest.approx(0.0)
+        # пласты с ГРП из OFM не извлекаются — «н/д» для ручного заполнения
+        frac_reservoirs = interpretation["C21"]
+        assert frac_reservoirs.value == _NO_DATA
+        assert frac_reservoirs.font.bold is True
+        assert frac_reservoirs.font.color.rgb == _NO_DATA_COLOR
+        assert interpretation["C22"].value.date() == date(2024, 6, 15)
         assert interpretation["C23"].value == pytest.approx(10.0)
         assert interpretation["C25"].value == "Working"
         assert interpretation["C27"].value == pytest.approx(95.0)
@@ -627,6 +633,47 @@ async def test_owc_resp_report_without_bottom_perf(
 
 
 @pytest.mark.asyncio(scope="session")
+async def test_owc_resp_report_without_frac(
+    holder_factory: Callable[..., HolderDAO],
+    process_pool: ProcessPoolManager,
+    paths: Paths,
+    tmp_path: Path,
+    request,
+):
+    """Без ГРП ячейки C21 и C22 остаются пустыми, остальное заполнено."""
+    task = request.getfixturevalue("task_owc_resp_complex")
+    holder = holder_factory(empty_frac=True)
+    path = tmp_path / "owc_resp"
+    path.mkdir()
+    data_dir = paths.base_dir / "data"
+    await owc_resp_report(
+        path,
+        data_dir / "owc_resp_template.xlsx",
+        data_dir / "analytics_template.xlsx",
+        data_dir / "rn_vega_template.xlsx",
+        task.field,
+        task.reservoir,
+        task.well,
+        task.pressure,
+        task.depth,
+        task.well_test,
+        task.on_date,
+        holder.owc_resp_reporter,
+        process_pool,
+    )
+
+    interpretation = load_workbook(
+        path / "rn_vega_template.xlsx", data_only=False
+    )["Интерпретация"]
+    assert interpretation["C21"].value is None
+    assert interpretation["C22"].value is None
+    # остальные ячейки, включая радиус скважины, заполняются штатно
+    assert interpretation["C16"].value == pytest.approx(0.08)
+    assert interpretation["C20"].value == pytest.approx(0.0)
+    assert interpretation["C23"].value == pytest.approx(10.0)
+
+
+@pytest.mark.asyncio(scope="session")
 async def test_owc_resp_report_has_no_empty_cells(
     holder_factory: Callable[..., HolderDAO],
     process_pool: ProcessPoolManager,
@@ -667,9 +714,11 @@ async def test_owc_resp_report_has_no_empty_cells(
     interpretation = rn_vega["Интерпретация"]
     pressures = rn_vega["Давление"]
 
-    # куст — единственный параметр, который остаётся пустым
+    # куст и ячейки ГРП — единственные, что остаются пустыми
     assert analytics["G5"].value is None
     assert interpretation["C9"].value is None
+    assert interpretation["C21"].value is None
+    assert interpretation["C22"].value is None
 
     # BL5/BM5/BN5/BO5 относятся к Hст/Pпл и к «Сложному» не применимы
     not_applicable = {"G5", "BL5", "BM5", "BN5", "BO5"}
@@ -689,7 +738,9 @@ async def test_owc_resp_report_has_no_empty_cells(
         _filled_cells(owc_resp_module, "_ANALYTICS_"),
         not_applicable,
     )
-    _assert_no_empty_cells(interpretation, interpretation_cells, {"C9"})
+    _assert_no_empty_cells(
+        interpretation, interpretation_cells, {"C9", "C21", "C22"}
+    )
     _assert_no_empty_cells(
         pressures,
         [_RN_VEGA_ON_DATE, _RN_VEGA_PRESSURE_CELL],
@@ -703,7 +754,7 @@ async def test_owc_resp_report_has_no_empty_cells(
             _filled_cells(owc_resp_module, "_ANALYTICS_"),
             not_applicable,
         ),
-        (interpretation, interpretation_cells, {"C9"}),
+        (interpretation, interpretation_cells, {"C9", "C21", "C22"}),
     ):
         _assert_no_data_cells(ws, cells, skipped)
 

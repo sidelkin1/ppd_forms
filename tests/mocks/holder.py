@@ -59,6 +59,7 @@ class HolderMock(HolderDAO):
             self.kwargs.get("empty_water_compressibility", False),
             self.kwargs.get("empty_optional", False),
             self.kwargs.get("missing_bottom_perf", False),
+            self.kwargs.get("empty_frac", False),
         )
 
     @property

@@ -106,7 +106,7 @@
 **Files:**
 - Modify: `docs/app/reports/owc_resp.md`
 
-- [ ] Обновить `docs/app/reports/owc_resp.md` (включая дату `edited` в frontmatter):
+- [x] Обновить `docs/app/reports/owc_resp.md` (включая дату `edited` в frontmatter):
   - в разделе «Стратегия выбора параметров» описать приоритет источников радиуса скважины (`WellFacility.inner_diameter / 2` при `facility_grp = 3730` с откатом на `WellHdrPty`, `property_id = 1071381`) и выбор даты последнего ГРП (`WellEvents`, `description IN ('GTT', 'GTM_DB')`, `dg_des(event_type) LIKE '%ГРП%'`, `reservoir_id`, `end_date <= on_date`);
   - в описании «RN Vega» и «Отсутствующие данные» зафиксировать поведение `C21` («Пласты с ГРП») и `C22` («Дата ГРП»): обе ячейки пустые при отсутствии ГРП, а при наличии ГРП в `C22` пишется дата, в `C21` — `н/д` жирным красным для ручного дозаполнения.
-- [ ] Не изменять `README.md` и `CLAUDE.md`/`AGENTS.md`, так как пользовательский интерфейс запуска и архитектура проекта не меняются.
+- [x] Не изменять `README.md` и `CLAUDE.md`/`AGENTS.md`, так как пользовательский интерфейс запуска и архитектура проекта не меняются.

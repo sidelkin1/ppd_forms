@@ -96,10 +96,10 @@
 **Files:**
 - Verify: `app/infrastructure/db/models/ofm/udmurtneft_n.py`, `app/infrastructure/db/dao/sql/reporters/querysets/owc_resp/properties.py`, `app/core/services/reports/owc_resp.py`, `tests/mocks/reporters.py`, `tests/mocks/holder.py`, `tests/integration/test_reports.py`
 
-- [ ] Запустить полный набор тестов: `uv run pytest`.
-- [ ] Запустить линтер и проверку форматирования: `uv run ruff check app/ tests/` (если в WSL сработает артефакт прав 777 `EXE002`, дополнительно подтвердить чистый проход с `--ignore EXE002`) и `uv run ruff format --check app/ tests/`.
-- [ ] Запустить проверку типов: `uv run mypy app/`.
-- [ ] Проверить тестовое покрытие (`uv run coverage run -m pytest && uv run coverage report`) и убедиться в отсутствии регрессии покрытия по измененным модулям.
+- [x] Запустить полный набор тестов: `uv run pytest`.
+- [x] Запустить линтер и проверку форматирования: `uv run ruff check app/ tests/` (если в WSL сработает артефакт прав 777 `EXE002`, дополнительно подтвердить чистый проход с `--ignore EXE002`) и `uv run ruff format --check app/ tests/`.
+- [x] Запустить проверку типов: `uv run mypy app/`.
+- [x] Проверить тестовое покрытие (`uv run coverage run -m pytest && uv run coverage report`) и убедиться в отсутствии регрессии покрытия по измененным модулям.
 
 ### Task 4: Update documentation
 

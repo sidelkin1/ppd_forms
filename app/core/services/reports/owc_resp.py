@@ -3,13 +3,13 @@ from copy import copy
 from datetime import date
 from pathlib import Path
 from shutil import make_archive
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import openpyxl
 import pandas as pd
 from openpyxl.cell.cell import Cell
-from openpyxl.styles import Color
+from openpyxl.styles import Color, Font
 from openpyxl.utils.dataframe import dataframe_to_rows
 from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.writer.excel import save_workbook
@@ -125,7 +125,7 @@ def _write_no_data(cell: Cell) -> None:
     красным — и в листовых ячейках, и во входах формул шаблона.
     """
     cell.value = _NO_DATA
-    font = copy(cell.font)
+    font = cast(Font, copy(cell.font))
     font.bold = True
     font.color = Color(rgb=_NO_DATA_COLOR)
     cell.font = font

@@ -41,6 +41,7 @@ from app.infrastructure.db.dao.sql.reporters.querysets import (
 )
 from app.infrastructure.holder import HolderDAO
 from tests.fixtures.task_fixtures import (  # noqa
+    TaskOwcResp,
     task_owc_resp_complex,
     task_owc_resp_pressure,
     task_owc_resp_static,
@@ -61,6 +62,20 @@ def _filled_cells(module: Any, prefix: str) -> list[str]:
         if name.startswith(prefix)
         and isinstance(value, str)
         and re.fullmatch(r"[A-Z]{1,3}\d+", value)
+    ]
+
+
+def _rn_vega_interpretation_cells() -> list[str]:
+    """Ячейки листа «Интерпретация», которые пишет ``_fill_rn_vega``.
+
+    ``A2`` и ``B2`` записываются в ``_fill_rn_vega``, но лежат на листе
+    «Давление», поэтому в выборку листа «Интерпретация» не входят.
+    """
+    pressure_cells = {_RN_VEGA_ON_DATE, _RN_VEGA_PRESSURE_CELL}
+    return [
+        cell
+        for cell in _filled_cells(owc_resp_module, "_RN_VEGA_")
+        if cell not in pressure_cells
     ]
 
 
@@ -88,6 +103,44 @@ def _assert_no_data_cells(
     for cell in marked:
         assert ws[cell].font.bold is True, cell
         assert ws[cell].font.color.rgb == _NO_DATA_COLOR, cell
+
+
+@pytest.fixture
+def owc_resp_runner(
+    holder_factory: Callable[..., HolderDAO],
+    process_pool: ProcessPoolManager,
+    paths: Paths,
+    tmp_path: Path,
+) -> Callable[..., Awaitable[Path]]:
+    """Запускает отчёт ``owc_resp`` и возвращает папку с результатами.
+
+    Сценарии отсутствующих параметров различаются только флагами
+    ``holder_factory`` — шаблоны и аргументы вызова у них общие.
+    """
+
+    async def run(task: TaskOwcResp, **holder_kwargs: Any) -> Path:
+        path = tmp_path / "owc_resp"
+        path.mkdir()
+        data_dir = paths.base_dir / "data"
+        holder = holder_factory(**holder_kwargs)
+        await owc_resp_report(
+            path,
+            data_dir / "owc_resp_template.xlsx",
+            data_dir / "analytics_template.xlsx",
+            data_dir / "rn_vega_template.xlsx",
+            task.field,
+            task.reservoir,
+            task.well,
+            task.pressure,
+            task.depth,
+            task.well_test,
+            task.on_date,
+            holder.owc_resp_reporter,
+            process_pool,
+        )
+        return path
+
+    return run
 
 
 @pytest.mark.parametrize(
@@ -310,10 +363,7 @@ async def test_fnv_report(
     ],
 )
 async def test_owc_resp_report(
-    holder_factory: Callable[..., HolderDAO],
-    process_pool: ProcessPoolManager,
-    paths: Paths,
-    tmp_path: Path,
+    owc_resp_runner: Callable[..., Awaitable[Path]],
     request,
     task_fixture: str,
     expected_plan: str | None,
@@ -326,28 +376,7 @@ async def test_owc_resp_report(
     empty_depths: bool,
 ):
     task = request.getfixturevalue(task_fixture)
-    path = tmp_path / "owc_resp"
-    path.mkdir()
-    data_dir = paths.base_dir / "data"
-    calculator_template = data_dir / "owc_resp_template.xlsx"
-    analytics_template = data_dir / "analytics_template.xlsx"
-    rn_vega_template = data_dir / "rn_vega_template.xlsx"
-    holder = holder_factory(empty_depths=empty_depths)
-    await owc_resp_report(
-        path,
-        calculator_template,
-        analytics_template,
-        rn_vega_template,
-        task.field,
-        task.reservoir,
-        task.well,
-        task.pressure,
-        task.depth,
-        task.well_test,
-        task.on_date,
-        holder.owc_resp_reporter,
-        process_pool,
-    )
+    path = await owc_resp_runner(task, empty_depths=empty_depths)
 
     analytics = load_workbook(
         path / "analytics_template.xlsx", data_only=False
@@ -424,7 +453,7 @@ async def test_owc_resp_report(
     with zipfile.ZipFile(archive) as zip_file:
         names = set(zip_file.namelist())
 
-    rn_vega_path = path / rn_vega_template.name
+    rn_vega_path = path / "rn_vega_template.xlsx"
     assert ("rn_vega_template.xlsx" in names) is (
         task.well_test is WellTest.complex
     )
@@ -488,33 +517,12 @@ async def test_owc_resp_report(
 
 @pytest.mark.asyncio(scope="session")
 async def test_owc_resp_report_without_rates(
-    holder_factory: Callable[..., HolderDAO],
-    process_pool: ProcessPoolManager,
-    paths: Paths,
-    tmp_path: Path,
+    owc_resp_runner: Callable[..., Awaitable[Path]],
     request,
 ):
     """NULL ТР/МЭР не удаляют строку свойств, а помечают ячейки «н/д»."""
     task = request.getfixturevalue("task_owc_resp_complex")
-    holder = holder_factory(empty_rates=True)
-    path = tmp_path / "owc_resp"
-    path.mkdir()
-    data_dir = paths.base_dir / "data"
-    await owc_resp_report(
-        path,
-        data_dir / "owc_resp_template.xlsx",
-        data_dir / "analytics_template.xlsx",
-        data_dir / "rn_vega_template.xlsx",
-        task.field,
-        task.reservoir,
-        task.well,
-        task.pressure,
-        task.depth,
-        task.well_test,
-        task.on_date,
-        holder.owc_resp_reporter,
-        process_pool,
-    )
+    path = await owc_resp_runner(task, empty_rates=True)
 
     analytics_ws = load_workbook(
         path / "analytics_template.xlsx", data_only=False
@@ -547,10 +555,7 @@ async def test_owc_resp_report_without_rates(
 
 @pytest.mark.asyncio(scope="session")
 async def test_owc_resp_report_without_water_compressibility(
-    holder_factory: Callable[..., HolderDAO],
-    process_pool: ProcessPoolManager,
-    paths: Paths,
-    tmp_path: Path,
+    owc_resp_runner: Callable[..., Awaitable[Path]],
     request,
 ):
     """Отсутствие сжимаемости воды помечается «н/д» жирным красным.
@@ -559,25 +564,7 @@ async def test_owc_resp_report_without_water_compressibility(
     сжимаемости C37 считает её нулём и даёт заниженный результат.
     """
     task = request.getfixturevalue("task_owc_resp_complex")
-    holder = holder_factory(empty_water_compressibility=True)
-    path = tmp_path / "owc_resp"
-    path.mkdir()
-    data_dir = paths.base_dir / "data"
-    await owc_resp_report(
-        path,
-        data_dir / "owc_resp_template.xlsx",
-        data_dir / "analytics_template.xlsx",
-        data_dir / "rn_vega_template.xlsx",
-        task.field,
-        task.reservoir,
-        task.well,
-        task.pressure,
-        task.depth,
-        task.well_test,
-        task.on_date,
-        holder.owc_resp_reporter,
-        process_pool,
-    )
+    path = await owc_resp_runner(task, empty_water_compressibility=True)
 
     rn_vega = load_workbook(path / "rn_vega_template.xlsx", data_only=False)
     cell = rn_vega["Интерпретация"]["C36"]
@@ -593,10 +580,7 @@ async def test_owc_resp_report_without_water_compressibility(
 
 @pytest.mark.asyncio(scope="session")
 async def test_owc_resp_report_without_bottom_perf(
-    holder_factory: Callable[..., HolderDAO],
-    process_pool: ProcessPoolManager,
-    paths: Paths,
-    tmp_path: Path,
+    owc_resp_runner: Callable[..., Awaitable[Path]],
     request,
 ):
     """Неполный интервал перфорации помечается «н/д», верх не теряется.
@@ -605,25 +589,7 @@ async def test_owc_resp_report_without_bottom_perf(
     ``"100.0-nan"``, поэтому интервал пишется целиком как «н/д».
     """
     task = request.getfixturevalue("task_owc_resp_complex")
-    holder = holder_factory(missing_bottom_perf=True)
-    path = tmp_path / "owc_resp"
-    path.mkdir()
-    data_dir = paths.base_dir / "data"
-    await owc_resp_report(
-        path,
-        data_dir / "owc_resp_template.xlsx",
-        data_dir / "analytics_template.xlsx",
-        data_dir / "rn_vega_template.xlsx",
-        task.field,
-        task.reservoir,
-        task.well,
-        task.pressure,
-        task.depth,
-        task.well_test,
-        task.on_date,
-        holder.owc_resp_reporter,
-        process_pool,
-    )
+    path = await owc_resp_runner(task, missing_bottom_perf=True)
 
     interpretation = load_workbook(
         path / "rn_vega_template.xlsx", data_only=False
@@ -634,51 +600,32 @@ async def test_owc_resp_report_without_bottom_perf(
 
 @pytest.mark.asyncio(scope="session")
 async def test_owc_resp_report_without_frac(
-    holder_factory: Callable[..., HolderDAO],
-    process_pool: ProcessPoolManager,
-    paths: Paths,
-    tmp_path: Path,
+    owc_resp_runner: Callable[..., Awaitable[Path]],
     request,
 ):
     """Без ГРП ячейки C21 и C22 остаются пустыми, остальное заполнено."""
     task = request.getfixturevalue("task_owc_resp_complex")
-    holder = holder_factory(empty_frac=True)
-    path = tmp_path / "owc_resp"
-    path.mkdir()
-    data_dir = paths.base_dir / "data"
-    await owc_resp_report(
-        path,
-        data_dir / "owc_resp_template.xlsx",
-        data_dir / "analytics_template.xlsx",
-        data_dir / "rn_vega_template.xlsx",
-        task.field,
-        task.reservoir,
-        task.well,
-        task.pressure,
-        task.depth,
-        task.well_test,
-        task.on_date,
-        holder.owc_resp_reporter,
-        process_pool,
-    )
+    path = await owc_resp_runner(task, empty_frac=True)
 
     interpretation = load_workbook(
         path / "rn_vega_template.xlsx", data_only=False
     )["Интерпретация"]
     assert interpretation["C21"].value is None
     assert interpretation["C22"].value is None
-    # остальные ячейки, включая радиус скважины, заполняются штатно
+    # радиус скважины и ячейки вокруг ГРП заполняются штатно
     assert interpretation["C16"].value == pytest.approx(0.08)
     assert interpretation["C20"].value == pytest.approx(0.0)
     assert interpretation["C23"].value == pytest.approx(10.0)
+    # как и остальные ячейки интерпретации, включая куст
+    _assert_no_empty_cells(
+        interpretation, _rn_vega_interpretation_cells(), {"C21", "C22"}
+    )
+    assert interpretation["C9"].value == "Pad 1"
 
 
 @pytest.mark.asyncio(scope="session")
 async def test_owc_resp_report_has_no_empty_cells(
-    holder_factory: Callable[..., HolderDAO],
-    process_pool: ProcessPoolManager,
-    paths: Paths,
-    tmp_path: Path,
+    owc_resp_runner: Callable[..., Awaitable[Path]],
     request,
 ):
     """Отсутствующие в OFM параметры помечаются «н/д», а не остаются пустыми.
@@ -688,25 +635,7 @@ async def test_owc_resp_report_has_no_empty_cells(
     Исключения — куст скважины и ячейки, неприменимые к виду исследования.
     """
     task = request.getfixturevalue("task_owc_resp_complex")
-    holder = holder_factory(empty_optional=True)
-    path = tmp_path / "owc_resp"
-    path.mkdir()
-    data_dir = paths.base_dir / "data"
-    await owc_resp_report(
-        path,
-        data_dir / "owc_resp_template.xlsx",
-        data_dir / "analytics_template.xlsx",
-        data_dir / "rn_vega_template.xlsx",
-        task.field,
-        task.reservoir,
-        task.well,
-        task.pressure,
-        task.depth,
-        task.well_test,
-        task.on_date,
-        holder.owc_resp_reporter,
-        process_pool,
-    )
+    path = await owc_resp_runner(task, empty_optional=True)
 
     calc = load_workbook(path / "owc_resp_template.xlsx")["Пересчет"]
     analytics = load_workbook(path / "analytics_template.xlsx")["Лист1"]
@@ -722,13 +651,7 @@ async def test_owc_resp_report_has_no_empty_cells(
 
     # BL5/BM5/BN5/BO5 относятся к Hст/Pпл и к «Сложному» не применимы
     not_applicable = {"G5", "BL5", "BM5", "BN5", "BO5"}
-    # A2 и B2 лежат на листе «Давление», а не на «Интерпретации»
-    pressure_cells = {_RN_VEGA_ON_DATE, _RN_VEGA_PRESSURE_CELL}
-    interpretation_cells = [
-        cell
-        for cell in _filled_cells(owc_resp_module, "_RN_VEGA_")
-        if cell not in pressure_cells
-    ]
+    interpretation_cells = _rn_vega_interpretation_cells()
 
     _assert_no_empty_cells(
         calc, _filled_cells(owc_resp_module, "_CALCULATOR_"), set()

@@ -41,12 +41,16 @@ def _select_facility_radius():
     ``INNER_DIAMETER`` хранится в тех же единицах, что и радиус
     в ``WELL_HDR_PTY``, поэтому делится пополам. Дубликаты сводятся
     к одному значению, чтобы избежать ``ORA-01427``.
+
+    Нулевой диаметр — незаполненное значение: отфильтровывается, чтобы
+    ``COALESCE`` в ``select_properties`` взял радиус из ``WELL_HDR_PTY``.
     """
     return (
         select(func.max(WellFacility.inner_diameter) / 2)
         .where(
             WellFacility.uwi == WellHdr.uwi,
             WellFacility.facility_grp == _WELL_FACILITY_GRP,
+            WellFacility.inner_diameter > 0,
         )
         .scalar_subquery()
         .correlate(WellHdr)

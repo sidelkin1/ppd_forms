@@ -56,6 +56,9 @@ class HolderMock(HolderDAO):
             self.kwargs["ofm_pool"],
             self.kwargs.get("empty_depths", False),
             self.kwargs.get("empty_rates", False),
+            self.kwargs.get("empty_water_compressibility", False),
+            self.kwargs.get("empty_optional", False),
+            self.kwargs.get("missing_bottom_perf", False),
         )
 
     @property

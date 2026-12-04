@@ -5,6 +5,8 @@ from app.infrastructure.db.models.ofm.codes import DictG
 from app.infrastructure.db.models.ofm.udmurtneft_n import (
     Reservoir2,
     ResPty,
+    WellEvents,
+    WellFacility,
     WellHdr,
     WellHdrPty,
 )
@@ -18,6 +20,9 @@ from .well_reservoir import select_well_reservoir_id
 
 _WELL_RADIUS_PROPERTY_ID = "1071381"
 _COMPRESSIBILITY_FACTOR = 0.00001
+_WELL_FACILITY_GRP = 3730
+_FRAC_EVENT_DESCRIPTIONS = ("GTT", "GTM_DB")
+_FRAC_EVENT_MASK = "%ГРП%"
 
 
 def _select_field_code():
@@ -30,6 +35,24 @@ def _select_field_code():
     )
 
 
+def _select_facility_radius():
+    """Радиус скважины из внутреннего диаметра оборудования.
+
+    ``INNER_DIAMETER`` хранится в тех же единицах, что и радиус
+    в ``WELL_HDR_PTY``, поэтому делится пополам. Дубликаты сводятся
+    к одному значению, чтобы избежать ``ORA-01427``.
+    """
+    return (
+        select(func.max(WellFacility.inner_diameter) / 2)
+        .where(
+            WellFacility.uwi == WellHdr.uwi,
+            WellFacility.facility_grp == _WELL_FACILITY_GRP,
+        )
+        .scalar_subquery()
+        .correlate(WellHdr)
+    )
+
+
 def _select_well_radius():
     """Радиус скважины; дубликаты сводятся к одному значению."""
     return (
@@ -37,6 +60,24 @@ def _select_well_radius():
         .where(
             WellHdrPty.uwi == WellHdr.uwi,
             WellHdrPty.property_id == _WELL_RADIUS_PROPERTY_ID,
+        )
+        .scalar_subquery()
+        .correlate(WellHdr)
+    )
+
+
+def _select_latest_frac_date():
+    """Дата последнего ГРП по выбранному стволу и пласту на дату."""
+    return (
+        select(func.max(WellEvents.end_date))
+        .where(
+            WellEvents.uwi == WellHdr.uwi,
+            WellEvents.reservoir_id == select_well_reservoir_id(),
+            WellEvents.description.in_(_FRAC_EVENT_DESCRIPTIONS),
+            func.udmurtneft_n.dg_des(WellEvents.event_type).like(
+                _FRAC_EVENT_MASK
+            ),
+            WellEvents.end_date <= bindparam("on_date"),
         )
         .scalar_subquery()
         .correlate(WellHdr)
@@ -76,7 +117,10 @@ def select_properties() -> Select:
         ),
         select_top_perf().label("top_perf"),
         select_bottom_perf().label("bottom_perf"),
-        _select_well_radius().label("well_radius"),
+        func.coalesce(_select_facility_radius(), _select_well_radius()).label(
+            "well_radius"
+        ),
+        _select_latest_frac_date().label("latest_frac_date"),
         rates.c.oil_rate,
         rates.c.liq_rate,
         rates.c.watercut,

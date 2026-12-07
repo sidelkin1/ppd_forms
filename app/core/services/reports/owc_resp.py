@@ -1,11 +1,15 @@
 import asyncio
+from copy import copy
 from datetime import date
 from pathlib import Path
 from shutil import make_archive
+from typing import Any, cast
 
 import numpy as np
 import openpyxl
 import pandas as pd
+from openpyxl.cell.cell import Cell
+from openpyxl.styles import Color, Font
 from openpyxl.utils.dataframe import dataframe_to_rows
 from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.writer.excel import save_workbook
@@ -82,6 +86,8 @@ _RN_VEGA_DEPTH = "C17"
 _RN_VEGA_PERF_INTERVAL = "C18"
 _RN_VEGA_TOP_PERF = "C19"
 _RN_VEGA_TOP_PERF_OFFSET = "C20"
+_RN_VEGA_FRAC_RESERVOIRS = "C21"
+_RN_VEGA_LATEST_FRAC_DATE = "C22"
 _RN_VEGA_ELEVATION = "C23"
 _RN_VEGA_WELL_STATUS = "C25"
 _RN_VEGA_BHP = "C27"
@@ -106,22 +112,84 @@ _RN_VEGA_DEPTH_OFFSET = "C62"
 _RN_VEGA_ON_DATE = "A2"
 _RN_VEGA_PRESSURE_CELL = "B2"
 
+_NO_DATA = "н/д"
+_NO_DATA_COLOR = "FFFF0000"
+
+_WELL_TEST_COMPLEX = "Сложное"
+
+
+def _write_no_data(cell: Cell) -> None:
+    """Отметить отсутствующее в OFM значение.
+
+    Пустая ячейка выглядит как незаполненный шаблон, а зависимые формулы
+    (общая сжимаемость системы, Кпр) молча считают её нулём и дают
+    заниженный результат. Поэтому «н/д» пишется явно и выделяется жирным
+    красным — и в листовых ячейках, и во входах формул шаблона.
+    """
+    cell.value = _NO_DATA
+    font = cast(Font, copy(cell.font))
+    font.bold = True
+    font.color = Color(rgb=_NO_DATA_COLOR)
+    cell.font = font
+
+
+def _write_value(cell: Cell, value: Any, *, allow_empty: bool = False) -> None:
+    """Записать параметр; отсутствующее значение пометить «н/д».
+
+    ``allow_empty`` оставлен для куста скважины: по нему отсутствие
+    значения неотличимо от «куста нет», поэтому ячейка просто остаётся
+    пустой.
+    """
+    if pd.isna(value):
+        if allow_empty:
+            cell.value = None
+        else:
+            _write_no_data(cell)
+    else:
+        cell.value = value
+
+
+def _write_perf_interval(cell: Cell, top_perf: Any, bottom_perf: Any) -> None:
+    """Интервал перфорации строкой; при неполных данных — «н/д»."""
+    if pd.isna(top_perf) or pd.isna(bottom_perf):
+        _write_no_data(cell)
+    else:
+        cell.value = f"{top_perf}-{bottom_perf}"
+
+
+def _write_frac_info(ws: Worksheet, latest_frac_date: Any) -> None:
+    """Заполнить ячейки ГРП; без ГРП обе остаются пустыми.
+
+    Перечень пластов с ГРП из OFM пока не извлекается, поэтому при
+    наличии ГРП в C21 пишется «н/д» жирным красным — сигнал дозаполнить
+    вручную, — а в C22 — дата последнего ГРП.
+    """
+    if pd.isna(latest_frac_date):
+        ws[_RN_VEGA_FRAC_RESERVOIRS].value = None
+        ws[_RN_VEGA_LATEST_FRAC_DATE].value = None
+    else:
+        _write_no_data(ws[_RN_VEGA_FRAC_RESERVOIRS])
+        ws[_RN_VEGA_LATEST_FRAC_DATE].value = pd.Timestamp(
+            latest_frac_date
+        ).date()
+
 
 def _fill_calculator(ws: Worksheet, props: pd.DataFrame) -> None:
-    ws[_CALCULATOR_FIELD].value = props["field"].item()
-    ws[_CALCULATOR_RESERVOIR].value = props["reservoir"].item()
-    ws[_CALCULATOR_WELL_NAME].value = props["branch"].item()
-    ws[_CALCULATOR_WELL_MODE].value = props["well_mode"].item()
-    ws[_CALCULATOR_ELEVATION].value = props["elevation"].item()
-    ws[_CALCULATOR_OWC_ABS_DEPTH].value = props["abs_depth_owc"].item()
-    ws[_CALCULATOR_TOP_PERF_DEPTH].value = props["top_perf"].item()
-    ws[_CALCULATOR_MEASURED_PRESSURE].value = props["pressure"].item()
-    ws[_CALCULATOR_MEASURED_DEPTH].value = props["depth"].item()
-    ws[_CALCULATOR_RESERVOIR_OIL_DENSITY].value = props[
-        "reservoir_oil_density"
-    ].item()
-    ws[_CALCULATOR_WATER_DENSITY].value = props["water_density"].item()
-    ws[_CALCULATOR_WATERCUT].value = props["watercut"].item()
+    _write_value(ws[_CALCULATOR_FIELD], props["field"].item())
+    _write_value(ws[_CALCULATOR_RESERVOIR], props["reservoir"].item())
+    _write_value(ws[_CALCULATOR_WELL_NAME], props["branch"].item())
+    _write_value(ws[_CALCULATOR_WELL_MODE], props["well_mode"].item())
+    _write_value(ws[_CALCULATOR_ELEVATION], props["elevation"].item())
+    _write_value(ws[_CALCULATOR_OWC_ABS_DEPTH], props["abs_depth_owc"].item())
+    _write_value(ws[_CALCULATOR_TOP_PERF_DEPTH], props["top_perf"].item())
+    _write_value(ws[_CALCULATOR_MEASURED_PRESSURE], props["pressure"].item())
+    _write_value(ws[_CALCULATOR_MEASURED_DEPTH], props["depth"].item())
+    _write_value(
+        ws[_CALCULATOR_RESERVOIR_OIL_DENSITY],
+        props["reservoir_oil_density"].item(),
+    )
+    _write_value(ws[_CALCULATOR_WATER_DENSITY], props["water_density"].item())
+    _write_value(ws[_CALCULATOR_WATERCUT], props["watercut"].item())
 
 
 def _fill_depth(ws: Worksheet, depths: pd.DataFrame) -> None:
@@ -133,107 +201,135 @@ def _fill_analytics(
     ws: Worksheet, props: pd.DataFrame, well_test: WellTest
 ) -> None:
     on_date = pd.to_datetime(props["on_date"]).dt.strftime("%d.%m.%Y").item()
-    ws[_ANALYTICS_REGION].value = props["region"].item()
-    ws[_ANALYTICS_WORKSHOP].value = props["workshop"].item()
-    ws[_ANALYTICS_FIELD].value = props["field"].item()
-    ws[_ANALYTICS_WELL_NAME].value = props["well"].item()
-    ws[_ANALYTICS_WELL_PAD].value = props["pad"].item()
-    ws[_ANALYTICS_RESERVOIR].value = props["reservoir"].item()
-    ws[_ANALYTICS_WELL_MODE].value = props["well_mode"].item()
-    ws[_ANALYTICS_WELLBORE].value = props["wellbore"].item()
-    ws[_ANALYTICS_WELL_LIFT].value = props["well_lift"].item()
-    ws[_ANALYTICS_TOP_PERF_DEPTH].value = props["top_perf"].item()
-    ws[_ANALYTICS_TOP_PERF_OFFSET].value = props["top_perf_offset"].item()
-    ws[_ANALYTICS_WATERCUT].value = props["watercut"].item()
-    ws[_ANALYTICS_WELL_STATUS].value = props["well_status"].item()
-    ws[_ANALYTICS_SURFACE_OIL_DENSITY].value = props[
-        "surface_oil_density"
-    ].item()
-    ws[_ANALYTICS_WATER_DENSITY].value = props["water_density"].item()
-    ws[_ANALYTICS_WELL_TEST_START_DATE].value = on_date
-    ws[_ANALYTICS_WELL_TEST_END_DATE].value = on_date
-    ws[_ANALYTICS_TOP_PERF_PRESSURE].value = props["top_perf_pressure"].item()
-    ws[_ANALYTICS_OWC_PRESSURE].value = props["owc_pressure"].item()
+    _write_value(ws[_ANALYTICS_REGION], props["region"].item())
+    _write_value(ws[_ANALYTICS_WORKSHOP], props["workshop"].item())
+    _write_value(ws[_ANALYTICS_FIELD], props["field"].item())
+    _write_value(ws[_ANALYTICS_WELL_NAME], props["well"].item())
+    # куст: отсутствие в OFM неотличимо от «куста нет» — оставляем пусто
+    _write_value(
+        ws[_ANALYTICS_WELL_PAD], props["pad"].item(), allow_empty=True
+    )
+    _write_value(ws[_ANALYTICS_RESERVOIR], props["reservoir"].item())
+    _write_value(ws[_ANALYTICS_WELL_MODE], props["well_mode"].item())
+    _write_value(ws[_ANALYTICS_WELLBORE], props["wellbore"].item())
+    _write_value(ws[_ANALYTICS_WELL_LIFT], props["well_lift"].item())
+    _write_value(ws[_ANALYTICS_TOP_PERF_DEPTH], props["top_perf"].item())
+    _write_value(
+        ws[_ANALYTICS_TOP_PERF_OFFSET], props["top_perf_offset"].item()
+    )
+    _write_value(ws[_ANALYTICS_WATERCUT], props["watercut"].item())
+    _write_value(ws[_ANALYTICS_WELL_STATUS], props["well_status"].item())
+    _write_value(
+        ws[_ANALYTICS_SURFACE_OIL_DENSITY],
+        props["surface_oil_density"].item(),
+    )
+    _write_value(ws[_ANALYTICS_WATER_DENSITY], props["water_density"].item())
+    _write_value(ws[_ANALYTICS_WELL_TEST_START_DATE], on_date)
+    _write_value(ws[_ANALYTICS_WELL_TEST_END_DATE], on_date)
+    _write_value(
+        ws[_ANALYTICS_TOP_PERF_PRESSURE], props["top_perf_pressure"].item()
+    )
+    _write_value(ws[_ANALYTICS_OWC_PRESSURE], props["owc_pressure"].item())
+    # ниже — только ячейки, применимые к виду исследования: остальные
+    # не «нет данных», а «не применимо», поэтому остаются пустыми
     if well_test is WellTest.static_level:
         ws[_ANALYTICS_WELL_TEST_GOAL].value = "Рпл"
         ws[_ANALYTICS_WELL_TEST_PLAN].value = "Pпл по Hст"
         ws[_ANALYTICS_WELL_TEST_ACTUAL].value = "Hст"
-        ws[_ANALYTICS_STATIC_LEVEL_DEPTH].value = props["depth"].item()
-        ws[_ANALYTICS_ANNULAR_PRESSURE].value = props["pressure"].item()
+        _write_value(ws[_ANALYTICS_STATIC_LEVEL_DEPTH], props["depth"].item())
+        _write_value(ws[_ANALYTICS_ANNULAR_PRESSURE], props["pressure"].item())
     elif well_test is WellTest.pressure:
         ws[_ANALYTICS_WELL_TEST_GOAL].value = "Рпл"
         ws[_ANALYTICS_WELL_TEST_PLAN].value = "Pпл"
         ws[_ANALYTICS_WELL_TEST_ACTUAL].value = "Pпл"
-        ws[_ANALYTICS_MEASURED_DEPTH].value = props["depth"].item()
-        ws[_ANALYTICS_MEASURED_PRESSURE].value = props["pressure"].item()
+        _write_value(ws[_ANALYTICS_MEASURED_DEPTH], props["depth"].item())
+        _write_value(
+            ws[_ANALYTICS_MEASURED_PRESSURE], props["pressure"].item()
+        )
     elif well_test is WellTest.complex:
         ws[_ANALYTICS_WELL_TEST_GOAL].value = "Рпл + ФЕС пласта"
-        ws[_ANALYTICS_BHP].value = props["tr_bhp"].item()
-        ws[_ANALYTICS_OIL_RATE].value = props["oil_rate"].item()
-        ws[_ANALYTICS_LIQ_RATE].value = props["liq_rate"].item()
-        ws[_ANALYTICS_INIT_RESP].value = props["init_resp"].item()
-        ws[_ANALYTICS_BUBBLE_RESP].value = props["bubble_resp"].item()
-        ws[_ANALYTICS_GAS_FACTOR].value = props["gas_factor"].item()
-        ws[_ANALYTICS_OIL_VISCOSITY].value = props["oil_viscosity"].item()
-        ws[_ANALYTICS_WATER_VISCOSITY].value = props["water_viscosity"].item()
+        ws[_ANALYTICS_WELL_TEST_PLAN].value = _WELL_TEST_COMPLEX
+        ws[_ANALYTICS_WELL_TEST_ACTUAL].value = _WELL_TEST_COMPLEX
+        _write_value(ws[_ANALYTICS_BHP], props["tr_bhp"].item())
+        _write_value(ws[_ANALYTICS_OIL_RATE], props["oil_rate"].item())
+        _write_value(ws[_ANALYTICS_LIQ_RATE], props["liq_rate"].item())
+        _write_value(ws[_ANALYTICS_INIT_RESP], props["init_resp"].item())
+        _write_value(ws[_ANALYTICS_BUBBLE_RESP], props["bubble_resp"].item())
+        _write_value(ws[_ANALYTICS_GAS_FACTOR], props["gas_factor"].item())
+        _write_value(
+            ws[_ANALYTICS_OIL_VISCOSITY], props["oil_viscosity"].item()
+        )
+        _write_value(
+            ws[_ANALYTICS_WATER_VISCOSITY], props["water_viscosity"].item()
+        )
         ws[_ANALYTICS_LIQUID_VISCOSITY].value = (
             f"={_ANALYTICS_OIL_VISCOSITY}*(1-{_ANALYTICS_WATERCUT}/100)"
             f"+{_ANALYTICS_WATER_VISCOSITY}*{_ANALYTICS_WATERCUT}/100"
         )
-        ws[_ANALYTICS_OIL_FVF].value = props["oil_fvf"].item()
+        _write_value(ws[_ANALYTICS_OIL_FVF], props["oil_fvf"].item())
 
 
 def _fill_rn_vega(ws: Worksheet, pressure_ws: Worksheet, props: pd.DataFrame):
     top_perf = props["top_perf"].item()
     bottom_perf = props["bottom_perf"].item()
-    ws[_RN_VEGA_WORKSHOP].value = props["workshop"].item()
-    ws[_RN_VEGA_FIELD_CODE].value = props["field_code"].item()
-    ws[_RN_VEGA_FIELD].value = props["field"].item()
-    ws[_RN_VEGA_PAD].value = props["pad"].item()
-    ws[_RN_VEGA_RESERVOIR].value = props["reservoir"].item()
-    ws[_RN_VEGA_WELL].value = props["well"].item()
-    ws[_RN_VEGA_WELL_MODE].value = props["well_mode"].item()
-    ws[_RN_VEGA_WELLBORE].value = props["wellbore"].item()
-    ws[_RN_VEGA_WELL_LIFT].value = props["well_lift"].item()
-    ws[_RN_VEGA_WELL_RADIUS].value = props["well_radius"].item()
-    ws[_RN_VEGA_DEPTH].value = props["depth"].item()
-    if not pd.isna(top_perf) and not pd.isna(bottom_perf):
-        ws[_RN_VEGA_PERF_INTERVAL].value = f"{top_perf}-{bottom_perf}"
-    ws[_RN_VEGA_TOP_PERF].value = top_perf
-    ws[_RN_VEGA_TOP_PERF_OFFSET].value = props["top_perf_offset"].item()
-    ws[_RN_VEGA_ELEVATION].value = props["elevation"].item()
-    ws[_RN_VEGA_WELL_STATUS].value = props["well_status"].item()
-    ws[_RN_VEGA_BHP].value = props["tr_bhp"].item()
-    ws[_RN_VEGA_LIQ_RATE].value = props["liq_rate"].item()
-    ws[_RN_VEGA_OIL_RATE].value = props["oil_rate"].item()
-    ws[_RN_VEGA_WATERCUT].value = props["watercut"].item()
-    ws[_RN_VEGA_OWC_ABS_DEPTH].value = props["abs_depth_owc"].item()
-    ws[_RN_VEGA_OIL_COMPRESSIBILITY].value = props[
-        "oil_compressibility"
-    ].item()
-    ws[_RN_VEGA_WATER_COMPRESSIBILITY].value = props[
-        "water_compressibility"
-    ].item()
-    ws[_RN_VEGA_INIT_RESP].value = props["init_resp"].item()
-    ws[_RN_VEGA_RESERVOIR_TEMPERATURE].value = props[
-        "reservoir_temperature"
-    ].item()
-    ws[_RN_VEGA_BUBBLE_RESP].value = props["bubble_resp"].item()
-    ws[_RN_VEGA_GAS_FACTOR].value = props["gas_factor"].item()
-    ws[_RN_VEGA_OIL_VISCOSITY].value = props["oil_viscosity"].item()
-    ws[_RN_VEGA_WATER_VISCOSITY].value = props["water_viscosity"].item()
-    ws[_RN_VEGA_OIL_FVF].value = props["oil_fvf"].item()
-    ws[_RN_VEGA_SURFACE_OIL_DENSITY].value = props[
-        "surface_oil_density"
-    ].item()
-    ws[_RN_VEGA_WATER_DENSITY].value = props["water_density"].item()
-    ws[_RN_VEGA_RESERVOIR_OIL_DENSITY].value = props[
-        "reservoir_oil_density"
-    ].item()
-    ws[_RN_VEGA_MEASURED_DEPTH].value = props["depth"].item()
-    ws[_RN_VEGA_DEPTH_OFFSET].value = props["depth_offset"].item()
-    pressure_ws[_RN_VEGA_ON_DATE].value = props["on_date"].dt.date.item()
-    pressure_ws[_RN_VEGA_PRESSURE_CELL].value = props["pressure"].item()
+    _write_value(ws[_RN_VEGA_WORKSHOP], props["workshop"].item())
+    _write_value(ws[_RN_VEGA_FIELD_CODE], props["field_code"].item())
+    _write_value(ws[_RN_VEGA_FIELD], props["field"].item())
+    # куст: отсутствие в OFM неотличимо от «куста нет» — оставляем пусто
+    _write_value(ws[_RN_VEGA_PAD], props["pad"].item(), allow_empty=True)
+    _write_value(ws[_RN_VEGA_RESERVOIR], props["reservoir"].item())
+    _write_value(ws[_RN_VEGA_WELL], props["well"].item())
+    _write_value(ws[_RN_VEGA_WELL_MODE], props["well_mode"].item())
+    _write_value(ws[_RN_VEGA_WELLBORE], props["wellbore"].item())
+    _write_value(ws[_RN_VEGA_WELL_LIFT], props["well_lift"].item())
+    _write_value(ws[_RN_VEGA_WELL_RADIUS], props["well_radius"].item())
+    _write_value(ws[_RN_VEGA_DEPTH], props["depth"].item())
+    _write_perf_interval(ws[_RN_VEGA_PERF_INTERVAL], top_perf, bottom_perf)
+    _write_value(ws[_RN_VEGA_TOP_PERF], top_perf)
+    _write_value(ws[_RN_VEGA_TOP_PERF_OFFSET], props["top_perf_offset"].item())
+    _write_frac_info(ws, props["latest_frac_date"].item())
+    _write_value(ws[_RN_VEGA_ELEVATION], props["elevation"].item())
+    _write_value(ws[_RN_VEGA_WELL_STATUS], props["well_status"].item())
+    _write_value(ws[_RN_VEGA_BHP], props["tr_bhp"].item())
+    _write_value(ws[_RN_VEGA_LIQ_RATE], props["liq_rate"].item())
+    _write_value(ws[_RN_VEGA_OIL_RATE], props["oil_rate"].item())
+    _write_value(ws[_RN_VEGA_WATERCUT], props["watercut"].item())
+    _write_value(ws[_RN_VEGA_OWC_ABS_DEPTH], props["abs_depth_owc"].item())
+    # сжимаемости входят в формулу общей сжимаемости системы (C37):
+    # пустая ячейка считается нулём, поэтому отсутствие ГФХ помечается
+    _write_value(
+        ws[_RN_VEGA_OIL_COMPRESSIBILITY],
+        props["oil_compressibility"].item(),
+    )
+    _write_value(
+        ws[_RN_VEGA_WATER_COMPRESSIBILITY],
+        props["water_compressibility"].item(),
+    )
+    _write_value(ws[_RN_VEGA_INIT_RESP], props["init_resp"].item())
+    _write_value(
+        ws[_RN_VEGA_RESERVOIR_TEMPERATURE],
+        props["reservoir_temperature"].item(),
+    )
+    _write_value(ws[_RN_VEGA_BUBBLE_RESP], props["bubble_resp"].item())
+    _write_value(ws[_RN_VEGA_GAS_FACTOR], props["gas_factor"].item())
+    _write_value(ws[_RN_VEGA_OIL_VISCOSITY], props["oil_viscosity"].item())
+    _write_value(ws[_RN_VEGA_WATER_VISCOSITY], props["water_viscosity"].item())
+    _write_value(ws[_RN_VEGA_OIL_FVF], props["oil_fvf"].item())
+    _write_value(
+        ws[_RN_VEGA_SURFACE_OIL_DENSITY],
+        props["surface_oil_density"].item(),
+    )
+    _write_value(ws[_RN_VEGA_WATER_DENSITY], props["water_density"].item())
+    _write_value(
+        ws[_RN_VEGA_RESERVOIR_OIL_DENSITY],
+        props["reservoir_oil_density"].item(),
+    )
+    _write_value(ws[_RN_VEGA_MEASURED_DEPTH], props["depth"].item())
+    _write_value(ws[_RN_VEGA_DEPTH_OFFSET], props["depth_offset"].item())
+    _write_value(
+        pressure_ws[_RN_VEGA_ON_DATE], props["on_date"].dt.date.item()
+    )
+    _write_value(pressure_ws[_RN_VEGA_PRESSURE_CELL], props["pressure"].item())
 
 
 def _process_calculator(

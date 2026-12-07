@@ -185,49 +185,79 @@ class OwcRespMock(OwcRespReporter):
         pool: sessionmaker[Session],
         empty_depths: bool = False,
         empty_rates: bool = False,
+        empty_water_compressibility: bool = False,
+        empty_optional: bool = False,
+        missing_bottom_perf: bool = False,
+        empty_frac: bool = False,
     ) -> None:
         self.empty_depths = empty_depths
         self.empty_rates = empty_rates
+        self.empty_water_compressibility = empty_water_compressibility
+        self.empty_optional = empty_optional
+        self.missing_bottom_perf = missing_bottom_perf
+        self.empty_frac = empty_frac
+
+    def _optional(self, value: Any) -> Any:
+        """Необязательное свойство: пусто, если OFM его не отдал."""
+        return None if self.empty_optional else value
 
     async def read_all(self, **params) -> dict[str, pd.DataFrame]:
         # NULL из ТР/МЭР приходит как NaN числовой колонки read_sql_query
-        rate = float("nan") if self.empty_rates else None
+        rates_missing = self.empty_rates or self.empty_optional
+        rate = float("nan") if rates_missing else None
+        # отсутствие ГФХ в Oracle приходит как None (object-колонка)
+        water_compressibility = (
+            None
+            if self.empty_water_compressibility or self.empty_optional
+            else 0.00004
+        )
         props = pd.DataFrame(
             {
+                # идентификация скважины и объекта есть всегда
                 "field": [f"F{params['field_id']}"],
                 "well": [params["well"]],
                 "branch": [f"{params['well']}B1"],
                 "reservoir": [f"R{params['reservoir_id']}"],
                 "on_date": [pd.to_datetime(params["on_date"])],
-                "elevation": [10.0],
-                "abs_depth_owc": [100.0],
-                "field_code": ["FC1"],
-                "surface_oil_density": [0.85],
-                "reservoir_oil_density": [0.8],
-                "water_density": [1.1],
-                "init_resp": [250.0],
-                "bubble_resp": [150.0],
-                "gas_factor": [60.0],
-                "oil_viscosity": [2.5],
-                "water_viscosity": [0.7],
-                "oil_fvf": [1.2],
-                "reservoir_temperature": [40.0],
-                "oil_compressibility": [0.00012],
-                "water_compressibility": [0.00004],
-                "top_perf": [100.0],
-                "bottom_perf": [130.0],
-                "well_radius": [0.08],
-                "oil_rate": [rate if self.empty_rates else 12.0],
-                "liq_rate": [rate if self.empty_rates else 30.0],
-                "watercut": [rate if self.empty_rates else 20.0],
-                "tr_bhp": [rate if self.empty_rates else 95.0],
-                "region": ["Region"],
-                "workshop": ["Workshop"],
-                "pad": ["Pad 1"],
-                "wellbore": ["Vertical"],
-                "well_mode": ["Production"],
-                "well_lift": ["ESP"],
-                "well_status": ["Working"],
+                # ниже — свойства, которых в OFM может не быть
+                "elevation": [self._optional(10.0)],
+                "abs_depth_owc": [self._optional(100.0)],
+                "field_code": [self._optional("FC1")],
+                "surface_oil_density": [self._optional(0.85)],
+                "reservoir_oil_density": [self._optional(0.8)],
+                "water_density": [self._optional(1.1)],
+                "init_resp": [self._optional(250.0)],
+                "bubble_resp": [self._optional(150.0)],
+                "gas_factor": [self._optional(60.0)],
+                "oil_viscosity": [self._optional(2.5)],
+                "water_viscosity": [self._optional(0.7)],
+                "oil_fvf": [self._optional(1.2)],
+                "reservoir_temperature": [self._optional(40.0)],
+                "oil_compressibility": [self._optional(0.00012)],
+                "water_compressibility": [water_compressibility],
+                "top_perf": [self._optional(100.0)],
+                "bottom_perf": [
+                    None if self.missing_bottom_perf else self._optional(130.0)
+                ],
+                "well_radius": [self._optional(0.08)],
+                # ГРП: None, если событий нет или OFM его не отдал
+                "latest_frac_date": [
+                    None
+                    if self.empty_frac or self.empty_optional
+                    else pd.Timestamp(2024, 6, 15)
+                ],
+                "oil_rate": [rate if rates_missing else 12.0],
+                "liq_rate": [rate if rates_missing else 30.0],
+                "watercut": [rate if rates_missing else 20.0],
+                "tr_bhp": [rate if rates_missing else 95.0],
+                "region": [self._optional("Region")],
+                "workshop": [self._optional("Workshop")],
+                # куст — исключение: при отсутствии остаётся пустым
+                "pad": [None if self.empty_optional else "Pad 1"],
+                "wellbore": [self._optional("Vertical")],
+                "well_mode": [self._optional("Production")],
+                "well_lift": [self._optional("ESP")],
+                "well_status": [self._optional("Working")],
             }
         )
         if self.empty_depths:

@@ -1,5 +1,5 @@
 from sqlalchemy import bindparam, func, select
-from sqlalchemy.sql.expression import Select
+from sqlalchemy.sql.expression import ScalarSelect, Select, SQLColumnExpression
 
 from app.infrastructure.db.models.ofm.codes import DictG
 from app.infrastructure.db.models.ofm.udmurtneft_n import (
@@ -21,6 +21,7 @@ from .well_reservoir import select_well_reservoir_id
 _WELL_RADIUS_PROPERTY_ID = "1071381"
 _COMPRESSIBILITY_FACTOR = 0.00001
 _WELL_FACILITY_GRP = 3730
+_WELL_FACILITY_ID = 1294983
 _FRAC_EVENT_DESCRIPTIONS = ("GTT", "GTM_DB")
 _FRAC_EVENT_MASK = "%ГРП%"
 
@@ -35,22 +36,30 @@ def _select_field_code():
     )
 
 
-def _select_facility_radius():
-    """Радиус скважины из внутреннего диаметра оборудования.
+def _select_facility_radius(diameter: SQLColumnExpression) -> ScalarSelect:
+    """Половина диаметра эксплуатационной колонны.
 
-    ``INNER_DIAMETER`` хранится в тех же единицах, что и радиус
-    в ``WELL_HDR_PTY``, поэтому делится пополам. Дубликаты сводятся
-    к одному значению, чтобы избежать ``ORA-01427``.
+    Учитывается только оборудование с ``FACILITY_ID = 1294983``
+    («Эксплуатационная колонна внутренняя», ``CODE = YQ0040``): группа
+    ``FACILITY_GRP = 3730`` объединяет все элементы конструкции скважины
+    (кондуктор, техническую колонну, ряды эксплуатационной колонны),
+    и без фильтра ``MAX`` возвращал диаметр не того элемента.
 
-    Нулевой диаметр — незаполненное значение: отфильтровывается, чтобы
-    ``COALESCE`` в ``select_properties`` взял радиус из ``WELL_HDR_PTY``.
+    Диаметр хранится в тех же единицах, что и радиус в ``WELL_HDR_PTY``,
+    поэтому делится пополам. Дубликаты сводятся к одному значению,
+    чтобы избежать ``ORA-01427``.
+
+    Неположительный диаметр — незаполненное значение: отфильтровывается,
+    поэтому подзапрос возвращает ``NULL`` и ``COALESCE`` в
+    ``select_properties`` переходит к следующему источнику.
     """
     return (
-        select(func.max(WellFacility.inner_diameter) / 2)
+        select(func.max(diameter) / 2)
         .where(
             WellFacility.uwi == WellHdr.uwi,
             WellFacility.facility_grp == _WELL_FACILITY_GRP,
-            WellFacility.inner_diameter > 0,
+            WellFacility.facility_id == _WELL_FACILITY_ID,
+            diameter > 0,
         )
         .scalar_subquery()
         .correlate(WellHdr)
@@ -121,9 +130,13 @@ def select_properties() -> Select:
         ),
         select_top_perf().label("top_perf"),
         select_bottom_perf().label("bottom_perf"),
-        func.coalesce(_select_facility_radius(), _select_well_radius()).label(
-            "well_radius"
-        ),
+        # приоритет источников радиуса: внутренний диаметр колонны,
+        # затем внешний, затем справочный радиус из WELL_HDR_PTY
+        func.coalesce(
+            _select_facility_radius(WellFacility.inner_diameter),
+            _select_facility_radius(WellFacility.outer_diameter),
+            _select_well_radius(),
+        ).label("well_radius"),
         _select_latest_frac_date().label("latest_frac_date"),
         rates.c.oil_rate,
         rates.c.liq_rate,

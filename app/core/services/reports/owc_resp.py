@@ -22,7 +22,11 @@ from app.core.models.enums import (
     WELL_TEST_PURPOSES,
     WellTest,
 )
+from app.core.services.reports.well_test import generate_well_test_report
 from app.core.utils.process_pool import ProcessPoolManager
+from app.infrastructure.db.dao.complex.reporters import (
+    WellTestHistoryReporter,
+)
 from app.infrastructure.db.dao.sql.reporters import OwcRespReporter
 
 _CALCULATOR_FIELD = "B1"
@@ -445,7 +449,35 @@ def _check_props(
     )
 
 
-def to_well_test_result(
+async def _prepare_owc_resp_data(
+    field: UneftFieldDB,
+    reservoir: UneftReservoirDB,
+    well: str,
+    pressure: float,
+    depth: float,
+    on_date: date,
+    dao: OwcRespReporter,
+    pool: ProcessPoolManager,
+) -> dict[str, pd.DataFrame]:
+    """Загрузить и один раз пересчитать данные ``owc_resp``.
+
+    Рассчитанные ``dfs`` переиспользуются и файлами ``owc_resp``, и
+    шаблоном ГДИС, поэтому загрузка выделена отдельно от генерации.
+    """
+    dfs = await dao.read_all(
+        field_id=field.id,
+        reservoir_id=reservoir.id,
+        well=well,
+        on_date=on_date,
+    )
+    _check_props(dfs["props"], field, reservoir, well, on_date)
+    dfs["props"] = await pool.run(
+        _calc_pressures, dfs["props"], dfs["depths"], pressure, depth
+    )
+    return dfs
+
+
+def _to_well_test_result(
     props: pd.DataFrame,
     reservoir: UneftReservoirDB,
     well_test: WellTest,
@@ -483,34 +515,6 @@ def to_well_test_result(
     )
 
 
-async def prepare_owc_resp_data(
-    field: UneftFieldDB,
-    reservoir: UneftReservoirDB,
-    well: str,
-    pressure: float,
-    depth: float,
-    on_date: date,
-    dao: OwcRespReporter,
-    pool: ProcessPoolManager,
-) -> dict[str, pd.DataFrame]:
-    """Загрузить и один раз пересчитать данные ``owc_resp``.
-
-    Рассчитанные ``dfs`` переиспользуются и файлами ``owc_resp``, и
-    шаблоном ГДИС, поэтому загрузка выделена отдельно от генерации.
-    """
-    dfs = await dao.read_all(
-        field_id=field.id,
-        reservoir_id=reservoir.id,
-        well=well,
-        on_date=on_date,
-    )
-    _check_props(dfs["props"], field, reservoir, well, on_date)
-    dfs["props"] = await pool.run(
-        _calc_pressures, dfs["props"], dfs["depths"], pressure, depth
-    )
-    return dfs
-
-
 async def generate_owc_resp_files(
     dfs: dict[str, pd.DataFrame],
     path: Path,
@@ -545,6 +549,8 @@ async def owc_resp_report(
     calculator_template: Path,
     analytics_template: Path,
     rn_vega_template: Path,
+    well_test_template: Path,
+    well_test_arrow: Path,
     field: UneftFieldDB,
     reservoir: UneftReservoirDB,
     well: str,
@@ -552,19 +558,47 @@ async def owc_resp_report(
     depth: float,
     well_test: WellTest,
     on_date: date,
+    gtm_period: int,
+    gdis_period: int,
+    radius: float,
     dao: OwcRespReporter,
+    well_test_dao: WellTestHistoryReporter,
     pool: ProcessPoolManager,
 ) -> None:
-    dfs = await prepare_owc_resp_data(
+    """Отчёт ``owc_resp`` вместе с заполненным шаблоном ГДИС.
+
+    Данные ``owc_resp`` загружаются и пересчитываются один раз, затем
+    файлы отчёта и ``well_test_template.xlsx`` формируются параллельно
+    (fail-fast: ошибка любой задачи отменяет остальные, архив не
+    создаётся) и упаковываются одним ``make_archive``.
+    """
+    dfs = await _prepare_owc_resp_data(
         field, reservoir, well, pressure, depth, on_date, dao, pool
     )
-    await generate_owc_resp_files(
-        dfs,
-        path,
-        calculator_template,
-        analytics_template,
-        rn_vega_template,
-        well_test,
-        pool,
-    )
+    result = _to_well_test_result(dfs["props"], reservoir, well_test, on_date)
+    async with asyncio.TaskGroup() as tg:
+        tg.create_task(
+            generate_owc_resp_files(
+                dfs,
+                path,
+                calculator_template,
+                analytics_template,
+                rn_vega_template,
+                well_test,
+                pool,
+            )
+        )
+        tg.create_task(
+            generate_well_test_report(
+                path,
+                well_test_template,
+                well_test_arrow,
+                [result],
+                gtm_period,
+                gdis_period,
+                radius,
+                well_test_dao,
+                pool,
+            )
+        )
     make_archive(str(path), "zip", root_dir=path)

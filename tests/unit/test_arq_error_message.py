@@ -10,8 +10,9 @@ def test_error_message_plain_exception() -> None:
 def test_error_message_flattens_nested_exception_groups() -> None:
     """Вложенные TaskGroup не прячут настоящую причину ошибки.
 
-    ``create_owc_resp_report`` запускает генерацию в ``TaskGroup`` поверх
-    внутренних ``TaskGroup`` в ``generate_owc_resp_files`` и
+    Задача воркера ``create_owc_resp_report`` вызывает сервис
+    ``owc_resp_report``, который запускает генерацию в ``TaskGroup``
+    поверх внутренних ``TaskGroup`` в ``generate_owc_resp_files`` и
     ``WellTestHistoryReporter.read_all``, поэтому arq получает
     ``ExceptionGroup`` внутри ``ExceptionGroup``.
     """

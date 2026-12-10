@@ -1,5 +1,3 @@
-import asyncio
-from shutil import make_archive
 from typing import Any, cast
 
 from app.common.paths import PathProvider
@@ -33,8 +31,6 @@ from app.core.services.entrypoints.registry import WorkRegistry
 from app.core.services.reports import (
     compensation_report,
     fnv_report,
-    generate_owc_resp_files,
-    generate_well_test_report,
     inj_loss_report,
     isobar_report,
     matbal_report,
@@ -42,10 +38,9 @@ from app.core.services.reports import (
     mmb_report,
     oil_loss_report,
     opp_per_year_report,
-    prepare_owc_resp_data,
+    owc_resp_report,
     profile_report,
     prolong_report,
-    to_well_test_result,
     well_test_report,
 )
 from app.core.services.uneft import uneft_fields, uneft_reservoirs, uneft_wells
@@ -496,61 +491,37 @@ async def create_owc_resp_report(
 ) -> None:
     """Отчёт ``owc_resp`` вместе с заполненным шаблоном ГДИС.
 
-    Данные ``owc_resp`` загружаются и пересчитываются один раз, затем
-    файлы отчёта и ``well_test_template.xlsx`` формируются параллельно
-    (fail-fast: ошибка любой задачи отменяет остальные, архив не
-    создаётся) и упаковываются одним ``make_archive``.
+    Все файлы отчёта, включая ``well_test_template.xlsx``, формируются
+    сервисом ``owc_resp_report`` и упаковываются там же в один архив.
     """
     path_provider: PathProvider = ctx["path_provider"]
     user_id = cast(str, response.job.user_id)
     file_id = cast(str, response.job.file_id)
     defaults = get_well_test_defaults()
     data_dir = path_provider.data_dir
-    path = path_provider.dir_path(user_id, file_id)
     async with ctx["ofm_local_dao"]() as holder:
         holder = cast(HolderDAO, holder)
-        dfs = await prepare_owc_resp_data(
+        await owc_resp_report(
+            path_provider.dir_path(user_id, file_id),
+            data_dir / "owc_resp_template.xlsx",
+            data_dir / "analytics_template.xlsx",
+            data_dir / "rn_vega_template.xlsx",
+            data_dir / "well_test_template.xlsx",
+            data_dir / "well_test_arrow.png",
             response.task.field,
             response.task.reservoir,
             response.task.well,
             response.task.pressure,
             response.task.depth,
-            response.task.on_date,
-            holder.owc_resp_reporter,
-            ctx["pool"],
-        )
-        result = to_well_test_result(
-            dfs["props"],
-            response.task.reservoir,
             response.task.well_test,
             response.task.on_date,
+            defaults.gtm_period,
+            defaults.gdis_period,
+            defaults.radius,
+            holder.owc_resp_reporter,
+            holder.well_test_history_reporter,
+            ctx["pool"],
         )
-        async with asyncio.TaskGroup() as tg:
-            tg.create_task(
-                generate_owc_resp_files(
-                    dfs,
-                    path,
-                    data_dir / "owc_resp_template.xlsx",
-                    data_dir / "analytics_template.xlsx",
-                    data_dir / "rn_vega_template.xlsx",
-                    response.task.well_test,
-                    ctx["pool"],
-                )
-            )
-            tg.create_task(
-                generate_well_test_report(
-                    path,
-                    data_dir / "well_test_template.xlsx",
-                    data_dir / "well_test_arrow.png",
-                    [result],
-                    defaults.gtm_period,
-                    defaults.gdis_period,
-                    defaults.radius,
-                    holder.well_test_history_reporter,
-                    ctx["pool"],
-                )
-            )
-    make_archive(str(path), "zip", root_dir=path)
 
 
 @registry.add("uneft:fields")

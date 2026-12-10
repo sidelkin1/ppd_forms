@@ -15,6 +15,7 @@ from openpyxl import load_workbook
 
 from app.common.config.models.paths import Paths
 from app.common.paths import PathProvider
+from app.core.config.main import get_well_test_defaults
 from app.core.models.dto import JobStamp, OwcRespResponse, UneftFieldDB
 from app.core.models.enums import WellTest
 from app.core.services.entrypoints.arq import create_owc_resp_report
@@ -234,12 +235,15 @@ def owc_resp_runner(
         path = tmp_path / "owc_resp"
         path.mkdir()
         data_dir = paths.base_dir / "data"
+        defaults = get_well_test_defaults()
         holder = holder_factory(**holder_kwargs)
         await owc_resp_report(
             path,
             data_dir / "owc_resp_template.xlsx",
             data_dir / "analytics_template.xlsx",
             data_dir / "rn_vega_template.xlsx",
+            data_dir / "well_test_template.xlsx",
+            data_dir / "well_test_arrow.png",
             task.field,
             task.reservoir,
             task.well,
@@ -247,7 +251,11 @@ def owc_resp_runner(
             task.depth,
             task.well_test,
             task.on_date,
+            defaults.gtm_period,
+            defaults.gdis_period,
+            defaults.radius,
             holder.owc_resp_reporter,
+            holder.well_test_history_reporter,
             process_pool,
         )
         return path

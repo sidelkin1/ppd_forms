@@ -12,7 +12,7 @@ from app.core.models.dto.db.field_list import UneftFieldDB
 from app.core.models.enums import WellTest
 from app.core.services.reports.owc_resp import (
     _check_props,
-    to_well_test_result,
+    _to_well_test_result,
 )
 from app.core.services.reports.well_test import _process_data
 from app.infrastructure.db.dao.sql.reporters.ofm_well_test import PERF_COLUMNS
@@ -91,7 +91,7 @@ def _field() -> UneftFieldDB:
 def _result(
     well_test: WellTest, owc_pressure: float = 132.0
 ) -> WellTestResult:
-    return to_well_test_result(
+    return _to_well_test_result(
         _props(owc_pressure), _reservoir(), well_test, _ON_DATE
     )
 

@@ -11,6 +11,7 @@ from tests.mocks.ofm_dao import MonthlyReportMock, WellProfileMock
 from tests.mocks.reporters import (
     FnvMock,
     OfmIsobarMock,
+    OfmWellTestMock,
     OppPerYearMock,
     OwcRespMock,
 )
@@ -63,6 +64,10 @@ class HolderMock(HolderDAO):
             missing_bottom_perf=self.kwargs.get("missing_bottom_perf", False),
             empty_frac=self.kwargs.get("empty_frac", False),
         )
+
+    @property
+    def db_ofm_well_test_reporter(self) -> reporters.OfmWellTestReporter:
+        return OfmWellTestMock(self.kwargs["ofm_pool"])
 
     @property
     def ofm_field_list(self) -> ofm.FieldListDAO:

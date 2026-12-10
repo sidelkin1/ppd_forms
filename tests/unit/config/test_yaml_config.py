@@ -2,7 +2,10 @@ from typing import Any
 
 from app.common.config.models.paths import Paths
 from app.common.parsers import read_config, read_config_map
+from app.core.config.main import get_well_test_defaults
 from app.core.models.enums import (
+    WELL_TEST_NAMES,
+    WELL_TEST_PURPOSES,
     ExcelTableName,
     ExcludeGTM,
     Interpolation,
@@ -165,3 +168,44 @@ def test_owc_resp_well_test_options_match_enum(paths: Paths):
     values = set(texts) - {"--"}
     assert values == {test.value for test in WellTest}
     assert texts["complex"] == "Сложное"
+
+
+def test_owc_resp_well_test_texts_match_names(paths: Paths):
+    """Тексты «Hст»/«Pпл» в UI — латинские и совпадают с маппингом."""
+    reports = read_config_map(paths.report_config, "path")
+    options = reports["owc_resp"]["well_test"]["options"]
+    texts = {option["value"]: option["text"] for option in options}
+
+    assert texts["static_level"] == WELL_TEST_NAMES[WellTest.static_level]
+    assert texts["pressure"] == WELL_TEST_NAMES[WellTest.pressure]
+    # латинские H (U+0048) и P (U+0050), а не кириллические Н/Р
+    assert texts["static_level"][0] == "H"
+    assert texts["pressure"][0] == "P"
+
+
+def test_well_test_mappings_cover_enum() -> None:
+    """Маппинги полны и используют латинские H и P."""
+    assert set(WELL_TEST_NAMES) == set(WellTest)
+    assert set(WELL_TEST_PURPOSES) == set(WellTest)
+    for name in WELL_TEST_NAMES.values():
+        assert not name.startswith("Н"), name
+    for purpose in WELL_TEST_PURPOSES.values():
+        assert not purpose.startswith("Р"), purpose
+        assert purpose.startswith("P"), purpose
+
+
+def test_get_well_test_defaults(paths: Paths):
+    defaults = get_well_test_defaults()
+    reports = read_config_map(paths.report_config, "path")["well_test"]
+
+    assert defaults.gtm_period == reports["gtm_period"]["value"] == 50
+    assert defaults.gdis_period == reports["gdis_period"]["value"] == 50
+    assert defaults.radius == reports["radius"]["value"] == 500
+
+
+def test_owc_resp_optional_tables(paths: Paths):
+    reports = read_config_map(paths.report_config, "path")
+    tables = reports["owc_resp"]["tables"]
+
+    assert tables["optional"] == ["gdis", "ns_ppd", "ns_oil"]
+    assert not tables.get("required")

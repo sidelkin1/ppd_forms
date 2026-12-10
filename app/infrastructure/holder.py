@@ -367,9 +367,18 @@ class HolderDAO:
     @property
     def well_test_reporter(self) -> complex_reporters.WellTestReporter:
         return complex_reporters.WellTestReporter(
-            self.db_local_well_test_reporter,
-            self.file_well_test_reporter,
-            self.db_ofm_well_test_reporter,
+            history=self.db_local_well_test_reporter,
+            results=self.file_well_test_reporter,
+            ofm=self.db_ofm_well_test_reporter,
+        )
+
+    @property
+    def well_test_history_reporter(
+        self,
+    ) -> complex_reporters.WellTestHistoryReporter:
+        return complex_reporters.WellTestHistoryReporter(
+            history=self.db_local_well_test_reporter,
+            ofm=self.db_ofm_well_test_reporter,
         )
 
     @property

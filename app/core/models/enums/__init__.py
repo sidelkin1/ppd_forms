@@ -10,4 +10,4 @@ from .table_name import ExcelTableName, OfmTableName, UtilsTableName
 from .task_id import TaskId
 from .uneft_assets import UneftAssets
 from .well_stock import WellStock
-from .well_test import WellTest
+from .well_test import WELL_TEST_NAMES, WELL_TEST_PURPOSES, WellTest

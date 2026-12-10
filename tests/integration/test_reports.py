@@ -1,11 +1,12 @@
 import logging
 import re
 import zipfile
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import date
 from filecmp import cmpfiles
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple, cast
 
 import pandas as pd
 import pytest
@@ -13,8 +14,11 @@ import structlog
 from openpyxl import load_workbook
 
 from app.common.config.models.paths import Paths
-from app.core.models.dto import UneftFieldDB
+from app.common.paths import PathProvider
+from app.core.config.main import get_well_test_defaults
+from app.core.models.dto import JobStamp, OwcRespResponse, UneftFieldDB
 from app.core.models.enums import WellTest
+from app.core.services.entrypoints.arq import create_owc_resp_report
 from app.core.services.reports import (
     fnv_report,
     inj_loss_report,
@@ -35,6 +39,9 @@ from app.core.services.reports.owc_resp import (
     _RN_VEGA_PRESSURE_CELL,
 )
 from app.core.utils.process_pool import ProcessPoolManager
+from app.infrastructure.db.dao.complex.reporters import (
+    WellTestHistoryReporter,
+)
 from app.infrastructure.db.dao.sql.reporters import LocalBaseDAO
 from app.infrastructure.db.dao.sql.reporters.querysets import (
     isobar as isobar_querysets,
@@ -46,6 +53,8 @@ from tests.fixtures.task_fixtures import (  # noqa
     task_owc_resp_pressure,
     task_owc_resp_static,
 )
+from tests.mocks.holder import HolderMock
+from tests.mocks.reporters import OwcRespMock
 
 _LIQUID_DENSITY = 0.8 * (1 - 20 / 100) + 1.1 * 20 / 100
 
@@ -105,6 +114,110 @@ def _assert_no_data_cells(
         assert ws[cell].font.color.rgb == _NO_DATA_COLOR, cell
 
 
+class _OwcRespJob(NamedTuple):
+    """Задача и контекст воркера для ``create_owc_resp_report``."""
+
+    ctx: dict[str, Any]
+    response: OwcRespResponse
+    path: Path
+    holder: HolderDAO
+
+
+class _SharedOwcRespHolder(HolderMock):
+    """Репортер ``owc_resp`` в одном экземпляре на хранителя.
+
+    Свойство базового хранителя при каждом обращении создаёт новый мок,
+    поэтому счётчик вызовов ``read_all`` держится на общем экземпляре.
+    """
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._owc_resp_reporter: OwcRespMock | None = None
+
+    @property
+    def owc_resp_reporter(self) -> OwcRespMock:
+        if self._owc_resp_reporter is None:
+            self._owc_resp_reporter = cast(
+                OwcRespMock, super().owc_resp_reporter
+            )
+        return self._owc_resp_reporter
+
+
+class _BrokenHistoryMock(WellTestHistoryReporter):
+    """История ГДИС, чтение которой всегда падает."""
+
+    async def read_all(self, **params: Any) -> dict[str, pd.DataFrame]:
+        raise RuntimeError("история ГДИС недоступна")
+
+
+class _BrokenHistoryHolder(HolderMock):
+    """Хранитель с падающей историей — для проверки fail-fast."""
+
+    @property
+    def well_test_history_reporter(self) -> WellTestHistoryReporter:
+        return _BrokenHistoryMock(
+            history=super().db_local_well_test_reporter,
+            ofm=super().db_ofm_well_test_reporter,
+        )
+
+
+def _ofm_local_dao(
+    holder: HolderDAO,
+) -> Callable[..., Any]:
+    """Контекст ``ofm_local_dao`` воркера с готовым хранителем."""
+
+    @asynccontextmanager
+    async def ctx_dao(**kwargs: Any) -> AsyncGenerator[HolderDAO, None]:
+        yield holder
+
+    return ctx_dao
+
+
+@pytest.fixture
+def owc_resp_job_factory(
+    pool_holder: HolderDAO,
+    process_pool: ProcessPoolManager,
+    paths: Paths,
+    tmp_path: Path,
+) -> Callable[..., _OwcRespJob]:
+    """Собирает задачу, контекст воркера и путь отчёта ``owc_resp``.
+
+    Контекст повторяет ``startup`` воркера: поставщик путей с рабочим
+    каталогом ``data``, пул процессов и контекст OFM+локальной БД.
+    """
+
+    def build(
+        task: TaskOwcResp,
+        holder: HolderDAO | None = None,
+        **holder_kwargs: Any,
+    ) -> _OwcRespJob:
+        work_holder = holder or _SharedOwcRespHolder(
+            **{**pool_holder.kwargs, **holder_kwargs}
+        )
+        files_dir = tmp_path / "files"
+        site_dir = tmp_path / "site"
+        files_dir.mkdir(exist_ok=True)
+        site_dir.mkdir(exist_ok=True)
+        provider = PathProvider(
+            Paths(
+                base_dir=paths.base_dir,
+                data_dir=paths.base_dir / "data",
+                file_dir=files_dir,
+                site_dir=site_dir,
+            )
+        )
+        response = OwcRespResponse(task=task, job=JobStamp(user_id="user"))
+        path = provider.result_dir("user") / response.job.file_id
+        ctx: dict[str, Any] = {
+            "path_provider": provider,
+            "pool": process_pool,
+            "ofm_local_dao": _ofm_local_dao(work_holder),
+        }
+        return _OwcRespJob(ctx, response, path, work_holder)
+
+    return build
+
+
 @pytest.fixture
 def owc_resp_runner(
     holder_factory: Callable[..., HolderDAO],
@@ -122,12 +235,15 @@ def owc_resp_runner(
         path = tmp_path / "owc_resp"
         path.mkdir()
         data_dir = paths.base_dir / "data"
+        defaults = get_well_test_defaults()
         holder = holder_factory(**holder_kwargs)
         await owc_resp_report(
             path,
             data_dir / "owc_resp_template.xlsx",
             data_dir / "analytics_template.xlsx",
             data_dir / "rn_vega_template.xlsx",
+            data_dir / "well_test_template.xlsx",
+            data_dir / "well_test_arrow.png",
             task.field,
             task.reservoir,
             task.well,
@@ -135,7 +251,11 @@ def owc_resp_runner(
             task.depth,
             task.well_test,
             task.on_date,
+            defaults.gtm_period,
+            defaults.gdis_period,
+            defaults.radius,
             holder.owc_resp_reporter,
+            holder.well_test_history_reporter,
             process_pool,
         )
         return path
@@ -320,7 +440,7 @@ async def test_fnv_report(
             "task_owc_resp_static",
             "Pпл по Hст",
             "Hст",
-            "Рпл",
+            "Pпл",
             75,
             100,
             None,
@@ -331,7 +451,7 @@ async def test_fnv_report(
             "task_owc_resp_pressure",
             "Pпл",
             "Pпл",
-            "Рпл",
+            "Pпл",
             None,
             None,
             75,
@@ -342,7 +462,7 @@ async def test_fnv_report(
             "task_owc_resp_pressure",
             "Pпл",
             "Pпл",
-            "Рпл",
+            "Pпл",
             None,
             None,
             75,
@@ -353,7 +473,7 @@ async def test_fnv_report(
             "task_owc_resp_complex",
             "Сложное",
             "Сложное",
-            "Рпл + ФЕС пласта",
+            "Pпл + ФЕС пласта",
             None,
             None,
             None,
@@ -529,7 +649,7 @@ async def test_owc_resp_report_without_rates(
     )["Лист1"]
     # строка свойств сохранена, зависящие от дебитов ячейки помечены
     assert analytics_ws["F5"].value == task.well
-    assert analytics_ws["AX5"].value == "Рпл + ФЕС пласта"
+    assert analytics_ws["AX5"].value == "Pпл + ФЕС пласта"
     assert analytics_ws["U5"].value == _NO_DATA
     for cell in ("R5", "S5", "T5"):
         assert analytics_ws[cell].value == _NO_DATA, cell
@@ -693,6 +813,107 @@ async def test_owc_resp_report_has_no_empty_cells(
     assert calc["B15"].value == "=B12*(1-B14/100)+B13*B14/100"
     assert interpretation["C37"].value == "=C35*(1-C30/100)+C36*C30/100"
     assert analytics["AJ5"].value == "=AH5*(1-U5/100)+AI5*U5/100"
+
+
+@pytest.mark.asyncio(scope="session")
+@pytest.mark.parametrize(
+    ("task_fixture", "expected_name", "expected_purpose", "empty_depths"),
+    [
+        ("task_owc_resp_static", "Hст", "Pпл", False),
+        ("task_owc_resp_pressure", "Pпл", "Pпл", False),
+        ("task_owc_resp_complex", "ГДИС", "Pпл + ФЕС пласта", False),
+        ("task_owc_resp_static", "Hст", "Pпл", True),
+    ],
+)
+async def test_create_owc_resp_report(
+    owc_resp_job_factory: Callable[..., _OwcRespJob],
+    request,
+    task_fixture: str,
+    expected_name: str,
+    expected_purpose: str,
+    empty_depths: bool,
+):
+    """Воркер собирает ``owc_resp`` и шаблон ГДИС в один архив.
+
+    Данные ``owc_resp`` читаются один раз, файлы отчёта и
+    ``well_test_template.xlsx`` формируются параллельно, а состав ZIP
+    зависит только от вида исследования.
+    """
+    task = request.getfixturevalue(task_fixture)
+    job = owc_resp_job_factory(task, empty_depths=empty_depths)
+
+    await create_owc_resp_report(job.response, job.ctx)
+
+    # данные owc_resp загружены и пересчитаны ровно один раз
+    reporter = cast(OwcRespMock, job.holder.owc_resp_reporter)
+    assert reporter.read_all_calls == 1
+
+    # состав архива: «Сложное» добавляет rn_vega_template.xlsx
+    archive = Path(f"{job.path}.zip")
+    assert archive.exists()
+    with zipfile.ZipFile(archive) as zip_file:
+        names = set(zip_file.namelist())
+    expected = {
+        "owc_resp_template.xlsx",
+        "analytics_template.xlsx",
+        "well_test_template.xlsx",
+    }
+    if task.well_test is WellTest.complex:
+        expected.add("rn_vega_template.xlsx")
+    assert names == expected
+
+    # шаблон ГДИС: шапка, цель и текущий замер
+    wb = load_workbook(job.path / "well_test_template.xlsx")
+    ws = wb["отчет"]
+    assert ws["B3"].value == (
+        f"Результаты {expected_name} {task.well} F1\n20.10.2025"
+    )
+    assert ws["E4"].value == "20.10.2025"
+    assert ws["E5"].value == "R1"
+    assert ws["E6"].value == expected_purpose
+    assert ws["B10"].value == task.well
+    assert ws["C10"].value == expected_name
+    assert ws["D10"].value.date() == task.on_date
+    if empty_depths:
+        # пустая инклинометрия: давление в ГВК не рассчитано
+        assert ws["M10"].value is None
+    else:
+        assert ws["M10"].value == pytest.approx(
+            100 + 35 * _LIQUID_DENSITY / 10
+        )
+
+    # «Лист1»: текущий замер со стволом и история из локальной БД
+    data_ws = wb["Лист1"]
+    branch = f"{task.well}B1"
+    assert data_ws["C2"].value == "R1"
+    if task.well == "W1":
+        # у W1 есть история ГДИС в PostgreSQL до даты замера; на дату
+        # истории стволы ещё не открыты — базовый номер скважины
+        assert data_ws["B2"].value == "W1"
+        assert data_ws["B3"].value == branch
+    else:
+        assert data_ws["B2"].value == branch
+        assert data_ws["B3"].value in (None, " ")
+
+
+@pytest.mark.asyncio(scope="session")
+async def test_create_owc_resp_report_fails_fast(
+    owc_resp_job_factory: Callable[..., _OwcRespJob],
+    pool_holder: HolderDAO,
+    request,
+):
+    """Ошибка истории ГДИС отменяет задачу — архив не создаётся."""
+    task = request.getfixturevalue("task_owc_resp_static")
+    holder = _BrokenHistoryHolder(**pool_holder.kwargs)
+    job = owc_resp_job_factory(task, holder=holder)
+
+    with pytest.raises(ExceptionGroup) as excinfo:
+        await create_owc_resp_report(job.response, job.ctx)
+
+    assert any(
+        isinstance(exc, RuntimeError) for exc in excinfo.value.exceptions
+    )
+    assert not Path(f"{job.path}.zip").exists()
 
 
 @pytest.mark.asyncio(scope="session")

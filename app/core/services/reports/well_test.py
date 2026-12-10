@@ -23,7 +23,10 @@ from PIL import ImageOps
 
 from app.core.models.dto import WellTestResult
 from app.core.utils.process_pool import ProcessPoolManager
-from app.infrastructure.db.dao.complex.reporters import WellTestReporter
+from app.infrastructure.db.dao.complex.reporters import (
+    WellTestHistoryReporter,
+    WellTestReporter,
+)
 
 _EXCEL_GDIS_START_ROW = 2
 _EXCEL_GDIS_START_COLUMN = 1
@@ -492,6 +495,32 @@ def _process_data(
         wb.close()
 
 
+async def generate_well_test_report(
+    path: Path,
+    template: Path,
+    arrow: Path,
+    results: list[WellTestResult],
+    gtm_period: int,
+    gdis_period: int,
+    radius: float,
+    dao: WellTestHistoryReporter,
+    pool: ProcessPoolManager,
+) -> None:
+    """Заполнить шаблон ГДИС историей и текущими замерами.
+
+    Файл ``well_test_template.xlsx`` создаётся в ``path`` без упаковки
+    в архив — в составе отчёта ``owc_resp`` его упаковывает вызывающая
+    сторона вместе с остальными файлами.
+    """
+    dfs = await dao.read_all(
+        results=results,
+        gtm_period=gtm_period,
+        gdis_period=gdis_period,
+        radius=radius,
+    )
+    await pool.run(_process_data, results, dfs, path, template, arrow)
+
+
 async def well_test_report(
     path: Path,
     template: Path,
@@ -503,11 +532,15 @@ async def well_test_report(
     pool: ProcessPoolManager,
 ) -> None:
     results = await dao.get_results()
-    dfs = await dao.read_all(
-        results=results,
-        gtm_period=gtm_period,
-        gdis_period=gdis_period,
-        radius=radius,
+    await generate_well_test_report(
+        path,
+        template,
+        arrow,
+        results,
+        gtm_period,
+        gdis_period,
+        radius,
+        dao,
+        pool,
     )
-    await pool.run(_process_data, results, dfs, path, template, arrow)
     make_archive(str(path), "zip", root_dir=path)

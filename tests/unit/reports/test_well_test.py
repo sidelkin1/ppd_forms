@@ -14,11 +14,15 @@ from app.core.services.reports.well_test import (
     _concat_tests,
     _process_data,
     _resolve_history_branches,
+    generate_well_test_report,
 )
+from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.db.dao.complex.reporters.well_test import (
+    WellTestHistoryReporter,
     WellTestReporter,
 )
 from app.infrastructure.db.dao.sql.reporters.ofm_well_test import PERF_COLUMNS
+from app.infrastructure.holder import HolderDAO
 from tests.mocks.reporters import (
     FileWellTestMock,
     LocalWellTestMock,
@@ -98,6 +102,42 @@ def _reporter(
         results=FileWellTestMock(results),
         ofm=ofm,
     )
+
+
+class _HistoryHolder(HolderDAO):
+    """Хранитель только с БД-зависимостями — без ``path``/``delimiter``."""
+
+    @property
+    def db_local_well_test_reporter(self) -> LocalWellTestMock:
+        return LocalWellTestMock(pd.DataFrame())
+
+    @property
+    def db_ofm_well_test_reporter(self) -> OfmWellTestMock:
+        return OfmWellTestMock()
+
+
+class _GenerateDao:
+    """ДАО с готовыми данными: ``read_all`` без обращений к БД."""
+
+    def __init__(self, dfs: dict[str, pd.DataFrame]) -> None:
+        self.dfs = dfs
+        self.read_all_args: dict[str, Any] | None = None
+
+    async def read_all(
+        self,
+        *,
+        results: list[WellTestResult],
+        gtm_period: int,
+        gdis_period: int,
+        radius: float,
+    ) -> dict[str, pd.DataFrame]:
+        self.read_all_args = {
+            "results": results,
+            "gtm_period": gtm_period,
+            "gdis_period": gdis_period,
+            "radius": radius,
+        }
+        return self.dfs
 
 
 def _history_row(
@@ -418,6 +458,48 @@ def test_concat_tests_empty_history_keeps_columns() -> None:
 
 
 @pytest.mark.asyncio
+async def test_history_reporter_read_all_without_file_reporter() -> None:
+    """История ГДИС собирается без файлового парсера Сиам."""
+    history = LocalWellTestMock(
+        _history(_history_row(end_date=date(2024, 3, 1)))
+    )
+    ofm = OfmWellTestMock()
+    reporter = WellTestHistoryReporter(history=history, ofm=ofm)
+
+    dfs = await reporter.read_all(
+        results=[_current_result()],
+        gtm_period=12,
+        gdis_period=5,
+        radius=1.0,
+    )
+
+    assert set(dfs) == {
+        "gtms",
+        "tests",
+        "perfs",
+        "neighbs",
+        "neighb_tests",
+        "pvt",
+    }
+    assert dfs["tests"].equals(history.tests)
+    # файловый парсер не участвует
+    assert not hasattr(reporter, "results")
+
+
+def test_holder_creates_history_reporter_without_file_kwargs() -> None:
+    holder = _HistoryHolder(local_pool=None, ofm_pool=None)
+
+    reporter = holder.well_test_history_reporter
+
+    assert isinstance(reporter, WellTestHistoryReporter)
+    assert isinstance(reporter.history, LocalWellTestMock)
+    assert isinstance(reporter.ofm, OfmWellTestMock)
+    # свойство не требует path и delimiter из kwargs
+    assert "path" not in holder.kwargs
+    assert "delimiter" not in holder.kwargs
+
+
+@pytest.mark.asyncio
 async def test_read_all_orchestrates_history_and_related_data() -> None:
     history = LocalWellTestMock(
         _history(
@@ -614,3 +696,45 @@ def test_process_data_without_perforations_uses_base_well(
     assert ws["M11"].value == 100.0
     assert ws["M13"].value == 100.0
     _assert_column_m_blank(ws, range(12, 13))
+
+
+@pytest.mark.asyncio
+async def test_generate_well_test_report_fills_template_without_archive(
+    tmp_path: Path,
+    well_test_template: Path,
+    well_test_arrow: Path,
+) -> None:
+    """Генерация заполняет шаблон, но не упаковывает его в архив."""
+    history = _history(_history_row())
+    dfs = _report_dfs(history, _perfs(), _gtms())
+    dao = _GenerateDao(dfs)
+    results = [_current_result(branch="303")]
+    pool = ProcessPoolManager(max_workers=1)
+    try:
+        await generate_well_test_report(
+            tmp_path,
+            well_test_template,
+            well_test_arrow,
+            results,
+            12,
+            5,
+            1.0,
+            dao,
+            pool,
+        )
+    finally:
+        pool.close()
+
+    # параметры и текущий замер доходят до чтения истории без изменений
+    assert dao.read_all_args is not None
+    assert dao.read_all_args["results"] is results
+    assert dao.read_all_args["gtm_period"] == 12
+    assert dao.read_all_args["gdis_period"] == 5
+    assert dao.read_all_args["radius"] == 1.0
+
+    report = tmp_path / well_test_template.name
+    assert report.is_file()
+    ws = openpyxl.load_workbook(report)["отчет"]
+    assert ws["B3"].value == "Результаты КВД 303 Котовское\n01.08.2026"
+    # архивация остается за вызывающей стороной
+    assert not Path(f"{tmp_path}.zip").exists()

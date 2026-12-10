@@ -1,7 +1,7 @@
 from typing import Any, cast
 
 from app.common.paths import PathProvider
-from app.core.config.main import get_mmb_settings
+from app.core.config.main import get_mmb_settings, get_well_test_defaults
 from app.core.config.models.app import AppSettings
 from app.core.models.dto import (
     CompensationResponse,
@@ -489,16 +489,25 @@ async def create_well_test_report(
 async def create_owc_resp_report(
     response: OwcRespResponse, ctx: dict[str, Any]
 ) -> None:
+    """Отчёт ``owc_resp`` вместе с заполненным шаблоном ГДИС.
+
+    Все файлы отчёта, включая ``well_test_template.xlsx``, формируются
+    сервисом ``owc_resp_report`` и упаковываются там же в один архив.
+    """
     path_provider: PathProvider = ctx["path_provider"]
     user_id = cast(str, response.job.user_id)
     file_id = cast(str, response.job.file_id)
-    async with ctx["ofm_dao"]() as holder:
+    defaults = get_well_test_defaults()
+    data_dir = path_provider.data_dir
+    async with ctx["ofm_local_dao"]() as holder:
         holder = cast(HolderDAO, holder)
         await owc_resp_report(
             path_provider.dir_path(user_id, file_id),
-            path_provider.data_dir / "owc_resp_template.xlsx",
-            path_provider.data_dir / "analytics_template.xlsx",
-            path_provider.data_dir / "rn_vega_template.xlsx",
+            data_dir / "owc_resp_template.xlsx",
+            data_dir / "analytics_template.xlsx",
+            data_dir / "rn_vega_template.xlsx",
+            data_dir / "well_test_template.xlsx",
+            data_dir / "well_test_arrow.png",
             response.task.field,
             response.task.reservoir,
             response.task.well,
@@ -506,7 +515,11 @@ async def create_owc_resp_report(
             response.task.depth,
             response.task.well_test,
             response.task.on_date,
+            defaults.gtm_period,
+            defaults.gdis_period,
+            defaults.radius,
             holder.owc_resp_reporter,
+            holder.well_test_history_reporter,
             ctx["pool"],
         )
 

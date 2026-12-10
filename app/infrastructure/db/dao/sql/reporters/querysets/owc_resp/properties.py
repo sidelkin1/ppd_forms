@@ -147,6 +147,7 @@ def select_properties() -> Select:
         WellHdr.rig_no.label("pad"),
         func.udmurtneft_n.dg_des(WellHdr.hole_direction).label("wellbore"),
         func.udmurtneft_n.dg_des(stock.c.prod_class).label("well_mode"),
+        func.udmurtneft_n.dg_sdes(stock.c.prod_class).label("well_mode_sdes"),
         func.udmurtneft_n.dg_sdes(stock.c.prod_method).label("well_lift"),
         func.udmurtneft_n.dg_sdes(stock.c.status).label("well_status"),
     ).where(

@@ -256,6 +256,7 @@ class OwcRespMock(OwcRespReporter):
                 "pad": [None if self.empty_optional else "Pad 1"],
                 "wellbore": [self._optional("Vertical")],
                 "well_mode": [self._optional("Production")],
+                "well_mode_sdes": [self._optional("НЕФ")],
                 "well_lift": [self._optional("ESP")],
                 "well_status": [self._optional("Working")],
             }

@@ -28,39 +28,15 @@ def _history_start(tests: pd.DataFrame) -> date | None:
 
 
 @dataclass
-class WellTestReporter:
+class WellTestHistoryReporter:
+    """История ГДИС, ГТМ и соседи из локальной БД и OFM.
+
+    Формируется без файла Сиам — этого достаточно для заполнения
+    ``well_test_template.xlsx`` уже известным текущим замером.
+    """
+
     history: db.LocalWellTestReporter
-    results: files.WellTestReporter
     ofm: db.OfmWellTestReporter
-
-    async def _get_branch(self, result: WellTestResult) -> str:
-        """Ствол с открытой на дату исследования перфорацией.
-
-        Запрос выполняется для каждой пары «месторождение, скважина,
-        объект, дата»: у одного исследования может быть несколько
-        объектов. Если ствол не найден, остаётся базовая скважина.
-        """
-        branches = await self.ofm.read_one(
-            key="branches",
-            fields=[result["field"]],
-            well=result["well"],
-            cids=[result["reservoir"]],
-            end_date=result["end_date"],
-        )
-        if branches.empty:
-            return result["well"]
-        return str(branches["branch"].iat[0])
-
-    async def get_results(self) -> list[WellTestResult]:
-        results = await self.results.get_results()
-        async with asyncio.TaskGroup() as tg:
-            tasks = [
-                tg.create_task(self._get_branch(result)) for result in results
-            ]
-        return [
-            cast(WellTestResult, {**result, "branch": task.result()})
-            for result, task in zip(results, tasks)
-        ]
 
     async def get_well_gtms(
         self, field: str, well: str, end_date: date, gtm_period: int
@@ -216,3 +192,39 @@ class WellTestReporter:
             "neighb_tests": neighb_tests_task.result(),
             "pvt": pvt_task.result(),
         }
+
+
+@dataclass
+class WellTestReporter(WellTestHistoryReporter):
+    """Полный отчёт ГДИС: история плюс результаты из файла Сиам."""
+
+    results: files.WellTestReporter
+
+    async def _get_branch(self, result: WellTestResult) -> str:
+        """Ствол с открытой на дату исследования перфорацией.
+
+        Запрос выполняется для каждой пары «месторождение, скважина,
+        объект, дата»: у одного исследования может быть несколько
+        объектов. Если ствол не найден, остаётся базовая скважина.
+        """
+        branches = await self.ofm.read_one(
+            key="branches",
+            fields=[result["field"]],
+            well=result["well"],
+            cids=[result["reservoir"]],
+            end_date=result["end_date"],
+        )
+        if branches.empty:
+            return result["well"]
+        return str(branches["branch"].iat[0])
+
+    async def get_results(self) -> list[WellTestResult]:
+        results = await self.results.get_results()
+        async with asyncio.TaskGroup() as tg:
+            tasks = [
+                tg.create_task(self._get_branch(result)) for result in results
+            ]
+        return [
+            cast(WellTestResult, {**result, "branch": task.result()})
+            for result, task in zip(results, tasks)
+        ]

@@ -282,6 +282,11 @@ items:
       selected: false
   on_date: {required: true, label: "На дату"}
   description: Пересчет давления на глубину с учетом инклинометрии скважины
+  tables:
+    optional:
+    - gdis
+    - ns_ppd
+    - ns_oil
 - title: Сводная таблица для карт изобар
   path: isobar
   group: ГДИС

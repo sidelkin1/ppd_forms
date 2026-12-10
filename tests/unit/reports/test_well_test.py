@@ -16,9 +16,11 @@ from app.core.services.reports.well_test import (
     _resolve_history_branches,
 )
 from app.infrastructure.db.dao.complex.reporters.well_test import (
+    WellTestHistoryReporter,
     WellTestReporter,
 )
 from app.infrastructure.db.dao.sql.reporters.ofm_well_test import PERF_COLUMNS
+from app.infrastructure.holder import HolderDAO
 from tests.mocks.reporters import (
     FileWellTestMock,
     LocalWellTestMock,
@@ -98,6 +100,18 @@ def _reporter(
         results=FileWellTestMock(results),
         ofm=ofm,
     )
+
+
+class _HistoryHolder(HolderDAO):
+    """Хранитель только с БД-зависимостями — без ``path``/``delimiter``."""
+
+    @property
+    def db_local_well_test_reporter(self) -> LocalWellTestMock:
+        return LocalWellTestMock(pd.DataFrame())
+
+    @property
+    def db_ofm_well_test_reporter(self) -> OfmWellTestMock:
+        return OfmWellTestMock()
 
 
 def _history_row(
@@ -415,6 +429,48 @@ def test_concat_tests_empty_history_keeps_columns() -> None:
 
     assert df.shape == (1, len(_HISTORY_COLUMNS) + 1)
     assert df["branch"].iat[0] == "303B2"
+
+
+@pytest.mark.asyncio
+async def test_history_reporter_read_all_without_file_reporter() -> None:
+    """История ГДИС собирается без файлового парсера Сиам."""
+    history = LocalWellTestMock(
+        _history(_history_row(end_date=date(2024, 3, 1)))
+    )
+    ofm = OfmWellTestMock()
+    reporter = WellTestHistoryReporter(history=history, ofm=ofm)
+
+    dfs = await reporter.read_all(
+        results=[_current_result()],
+        gtm_period=12,
+        gdis_period=5,
+        radius=1.0,
+    )
+
+    assert set(dfs) == {
+        "gtms",
+        "tests",
+        "perfs",
+        "neighbs",
+        "neighb_tests",
+        "pvt",
+    }
+    assert dfs["tests"].equals(history.tests)
+    # файловый парсер не участвует
+    assert not hasattr(reporter, "results")
+
+
+def test_holder_creates_history_reporter_without_file_kwargs() -> None:
+    holder = _HistoryHolder(local_pool=None, ofm_pool=None)
+
+    reporter = holder.well_test_history_reporter
+
+    assert isinstance(reporter, WellTestHistoryReporter)
+    assert isinstance(reporter.history, LocalWellTestMock)
+    assert isinstance(reporter.ofm, OfmWellTestMock)
+    # свойство не требует path и delimiter из kwargs
+    assert "path" not in holder.kwargs
+    assert "delimiter" not in holder.kwargs
 
 
 @pytest.mark.asyncio

@@ -14,7 +14,9 @@ from app.core.services.reports.well_test import (
     _concat_tests,
     _process_data,
     _resolve_history_branches,
+    generate_well_test_report,
 )
+from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.db.dao.complex.reporters.well_test import (
     WellTestHistoryReporter,
     WellTestReporter,
@@ -112,6 +114,23 @@ class _HistoryHolder(HolderDAO):
     @property
     def db_ofm_well_test_reporter(self) -> OfmWellTestMock:
         return OfmWellTestMock()
+
+
+class _GenerateDao:
+    """ДАО с готовыми данными: ``read_all`` без обращений к БД."""
+
+    def __init__(self, dfs: dict[str, pd.DataFrame]) -> None:
+        self.dfs = dfs
+
+    async def read_all(
+        self,
+        *,
+        results: list[WellTestResult],
+        gtm_period: int,
+        gdis_period: int,
+        radius: float,
+    ) -> dict[str, pd.DataFrame]:
+        return self.dfs
 
 
 def _history_row(
@@ -670,3 +689,37 @@ def test_process_data_without_perforations_uses_base_well(
     assert ws["M11"].value == 100.0
     assert ws["M13"].value == 100.0
     _assert_column_m_blank(ws, range(12, 13))
+
+
+@pytest.mark.asyncio
+async def test_generate_well_test_report_fills_template_without_archive(
+    tmp_path: Path,
+    well_test_template: Path,
+    well_test_arrow: Path,
+) -> None:
+    """Генерация заполняет шаблон, но не упаковывает его в архив."""
+    history = _history(_history_row())
+    dfs = _report_dfs(history, _perfs(), _gtms())
+    dao = _GenerateDao(dfs)
+    pool = ProcessPoolManager(max_workers=1)
+    try:
+        await generate_well_test_report(
+            tmp_path,
+            well_test_template,
+            well_test_arrow,
+            [_current_result(branch="303")],
+            12,
+            5,
+            1.0,
+            dao,
+            pool,
+        )
+    finally:
+        pool.close()
+
+    report = tmp_path / well_test_template.name
+    assert report.is_file()
+    ws = openpyxl.load_workbook(report)["отчет"]
+    assert ws["B3"].value == "Результаты КВД 303 Котовское\n01.08.2026"
+    # архивация остается за вызывающей стороной
+    assert not Path(f"{tmp_path}.zip").exists()

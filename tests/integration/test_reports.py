@@ -320,7 +320,7 @@ async def test_fnv_report(
             "task_owc_resp_static",
             "Pпл по Hст",
             "Hст",
-            "Рпл",
+            "Pпл",
             75,
             100,
             None,
@@ -331,7 +331,7 @@ async def test_fnv_report(
             "task_owc_resp_pressure",
             "Pпл",
             "Pпл",
-            "Рпл",
+            "Pпл",
             None,
             None,
             75,
@@ -342,7 +342,7 @@ async def test_fnv_report(
             "task_owc_resp_pressure",
             "Pпл",
             "Pпл",
-            "Рпл",
+            "Pпл",
             None,
             None,
             75,
@@ -353,7 +353,7 @@ async def test_fnv_report(
             "task_owc_resp_complex",
             "Сложное",
             "Сложное",
-            "Рпл + ФЕС пласта",
+            "Pпл + ФЕС пласта",
             None,
             None,
             None,
@@ -529,7 +529,7 @@ async def test_owc_resp_report_without_rates(
     )["Лист1"]
     # строка свойств сохранена, зависящие от дебитов ячейки помечены
     assert analytics_ws["F5"].value == task.well
-    assert analytics_ws["AX5"].value == "Рпл + ФЕС пласта"
+    assert analytics_ws["AX5"].value == "Pпл + ФЕС пласта"
     assert analytics_ws["U5"].value == _NO_DATA
     for cell in ("R5", "S5", "T5"):
         assert analytics_ws[cell].value == _NO_DATA, cell

@@ -142,7 +142,7 @@
 - Modify: `tests/unit/reports/test_well_test.py`
 - Modify: `tests/integration/test_reports.py`
 
-- [ ] В `app/core/services/reports/well_test.py` выделить публичную асинхронную функцию:
+- [x] В `app/core/services/reports/well_test.py` выделить публичную асинхронную функцию:
   ```python
   async def generate_well_test_report(
       path: Path,
@@ -157,23 +157,23 @@
   ) -> None:
   ```
   которая вызывает `dao.read_all(...)` и `pool.run(_process_data, results, dfs, path, template, arrow)` **без** вызова `make_archive`.
-- [ ] Обновить `well_test_report(...)` так, чтобы она вызывала `results = await dao.get_results()`, затем `await generate_well_test_report(...)` и `make_archive(str(path), "zip", root_dir=path)`, полностью сохранив текущую сигнатуру и поведение.
-- [ ] В `app/core/services/reports/owc_resp.py` в `_fill_analytics` перевести заполнение цели и вида исследования на общий источник правды из `app/core/models/enums/well_test.py`:
+- [x] Обновить `well_test_report(...)` так, чтобы она вызывала `results = await dao.get_results()`, затем `await generate_well_test_report(...)` и `make_archive(str(path), "zip", root_dir=path)`, полностью сохранив текущую сигнатуру и поведение.
+- [x] В `app/core/services/reports/owc_resp.py` в `_fill_analytics` перевести заполнение цели и вида исследования на общий источник правды из `app/core/models/enums/well_test.py`:
   - `ws[_ANALYTICS_WELL_TEST_GOAL].value = WELL_TEST_PURPOSES[well_test]` (исправляет кириллическую `Р` в `"Рпл"` и `"Рпл + ФЕС пласта"` на латинскую `P`: `"Pпл"` и `"Pпл + ФЕС пласта"`);
   - для `WellTest.static_level` и `WellTest.pressure`: `ws[_ANALYTICS_WELL_TEST_ACTUAL].value = WELL_TEST_NAMES[well_test]` (`"Hст"` / `"Pпл"`), а `_ANALYTICS_WELL_TEST_PLAN` — `"Pпл по Hст"` / `"Pпл"` (латинские `P`/`H`); для `WellTest.complex` по-прежнему не заполнять `_ANALYTICS_WELL_TEST_ACTUAL` и `_ANALYTICS_WELL_TEST_PLAN`.
-- [ ] В `app/core/services/reports/owc_resp.py` выделить публичные функции (соблюдая порядок модуля: константы → приватные → публичные):
+- [x] В `app/core/services/reports/owc_resp.py` выделить публичные функции (соблюдая порядок модуля: константы → приватные → публичные):
   - `prepare_owc_resp_data(field, reservoir, well, pressure, depth, on_date, dao, pool) -> dict[str, pd.DataFrame]` — вызывает `dao.read_all`, `_check_props`, `pool.run(_calc_pressures, ...)` и возвращает `dfs`.
   - `generate_owc_resp_files(dfs, path, calculator_template, analytics_template, rn_vega_template, well_test, pool) -> None` — параллельно в `TaskGroup` формирует `owc_resp_template.xlsx`, `analytics_template.xlsx` и (при `WellTest.complex`) `rn_vega_template.xlsx`, без `make_archive`.
   - `to_well_test_result(props: pd.DataFrame, reservoir: UneftReservoirDB, well_test: WellTest, on_date: date) -> WellTestResult` — чистая функция-маппер по таблице из раздела Context (использует `WELL_TEST_NAMES[well_test]`, `WELL_TEST_PURPOSES[well_test]`, `reservoir.name.replace("(Руд)", "")`, `NaN → None` для `resp_owc`, Python `date` для `end_date`, `None` для отсутствующих полей).
-- [ ] Обновить `owc_resp_report(...)` так, чтобы она вызывала `prepare_owc_resp_data` → `generate_owc_resp_files` → `make_archive`, полностью сохранив существующую сигнатуру.
-- [ ] Обновить ожидаемые строки цели в `tests/integration/test_reports.py` (`test_owc_resp_report` и `test_owc_resp_report_without_rates`) с кириллической `"Рпл"` / `"Рпл + ФЕС пласта"` на латинскую `"Pпл"` / `"Pпл + ФЕС пласта"`.
-- [ ] Экспортировать `prepare_owc_resp_data`, `generate_owc_resp_files`, `to_well_test_result` и `generate_well_test_report` в `app/core/services/reports/__init__.py`.
-- [ ] Создать `tests/unit/reports/test_owc_resp.py` с unit-тестами:
+- [x] Обновить `owc_resp_report(...)` так, чтобы она вызывала `prepare_owc_resp_data` → `generate_owc_resp_files` → `make_archive`, полностью сохранив существующую сигнатуру.
+- [x] Обновить ожидаемые строки цели в `tests/integration/test_reports.py` (`test_owc_resp_report` и `test_owc_resp_report_without_rates`) с кириллической `"Рпл"` / `"Рпл + ФЕС пласта"` на латинскую `"Pпл"` / `"Pпл + ФЕС пласта"`.
+- [x] Экспортировать `prepare_owc_resp_data`, `generate_owc_resp_files`, `to_well_test_result` и `generate_well_test_report` в `app/core/services/reports/__init__.py`.
+- [x] Создать `tests/unit/reports/test_owc_resp.py` с unit-тестами:
   - маппинг `to_well_test_result` для всех трёх значений `WellTest` (`static_level`, `pressure`, `complex`): проверка `field`, `reservoir` (в т.ч. снятие суффикса `"(Руд)"`), `report_reservoir`, `well`, `branch`, `well_type` (`well_mode_sdes`), `well_test` (`"Hст"`, `"Pпл"`, `"ГДИС"` с явной проверкой латинских `H`/`P`), `end_date` (тип `date`, не `Timestamp`), `resp_owc`, `purpose` (`"Pпл"`, `"Pпл + ФЕС пласта"` с латинской `P`), а также `None` для всех пустых полей и `isobars`;
   - преобразование `owc_pressure = float("nan")` → `resp_owc is None` при пустой инклинометрии;
   - проверка совместимости `WellTestResult`, полученного из `to_well_test_result`, с `_process_data` на реальном шаблоне `data/well_test_template.xlsx` (в т.ч. при пустой истории и при `resp_owc=None`).
-- [ ] В `tests/unit/reports/test_well_test.py` добавить тест `generate_well_test_report`, подтверждающий создание `well_test_template.xlsx` в `path` без создания `.zip`.
-- [ ] Запустить `uv run pytest tests/unit/reports/test_owc_resp.py tests/unit/reports/test_well_test.py tests/integration/test_reports.py -k owc_resp`, затем полный `uv run pytest`.
+- [x] В `tests/unit/reports/test_well_test.py` добавить тест `generate_well_test_report`, подтверждающий создание `well_test_template.xlsx` в `path` без создания `.zip`.
+- [x] Запустить `uv run pytest tests/unit/reports/test_owc_resp.py tests/unit/reports/test_well_test.py tests/integration/test_reports.py -k owc_resp`, затем полный `uv run pytest`.
 
 ### Task 3: Скомпоновать параллельное формирование отчётов в `create_owc_resp_report`
 

@@ -14,9 +14,14 @@ from openpyxl.utils.dataframe import dataframe_to_rows
 from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.writer.excel import save_workbook
 
+from app.core.models.dto import WellTestResult
 from app.core.models.dto.db.field_list import UneftFieldDB
 from app.core.models.dto.db.reservoir_list import UneftReservoirDB
-from app.core.models.enums import WellTest
+from app.core.models.enums import (
+    WELL_TEST_NAMES,
+    WELL_TEST_PURPOSES,
+    WellTest,
+)
 from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.db.dao.sql.reporters import OwcRespReporter
 
@@ -232,22 +237,20 @@ def _fill_analytics(
     _write_value(ws[_ANALYTICS_OWC_PRESSURE], props["owc_pressure"].item())
     # ниже — только ячейки, применимые к виду исследования: остальные
     # не «нет данных», а «не применимо», поэтому остаются пустыми
+    ws[_ANALYTICS_WELL_TEST_GOAL].value = WELL_TEST_PURPOSES[well_test]
     if well_test is WellTest.static_level:
-        ws[_ANALYTICS_WELL_TEST_GOAL].value = "Рпл"
         ws[_ANALYTICS_WELL_TEST_PLAN].value = "Pпл по Hст"
-        ws[_ANALYTICS_WELL_TEST_ACTUAL].value = "Hст"
+        ws[_ANALYTICS_WELL_TEST_ACTUAL].value = WELL_TEST_NAMES[well_test]
         _write_value(ws[_ANALYTICS_STATIC_LEVEL_DEPTH], props["depth"].item())
         _write_value(ws[_ANALYTICS_ANNULAR_PRESSURE], props["pressure"].item())
     elif well_test is WellTest.pressure:
-        ws[_ANALYTICS_WELL_TEST_GOAL].value = "Рпл"
-        ws[_ANALYTICS_WELL_TEST_PLAN].value = "Pпл"
-        ws[_ANALYTICS_WELL_TEST_ACTUAL].value = "Pпл"
+        ws[_ANALYTICS_WELL_TEST_PLAN].value = WELL_TEST_NAMES[well_test]
+        ws[_ANALYTICS_WELL_TEST_ACTUAL].value = WELL_TEST_NAMES[well_test]
         _write_value(ws[_ANALYTICS_MEASURED_DEPTH], props["depth"].item())
         _write_value(
             ws[_ANALYTICS_MEASURED_PRESSURE], props["pressure"].item()
         )
     elif well_test is WellTest.complex:
-        ws[_ANALYTICS_WELL_TEST_GOAL].value = "Рпл + ФЕС пласта"
         ws[_ANALYTICS_WELL_TEST_PLAN].value = _WELL_TEST_COMPLEX
         ws[_ANALYTICS_WELL_TEST_ACTUAL].value = _WELL_TEST_COMPLEX
         _write_value(ws[_ANALYTICS_BHP], props["tr_bhp"].item())
@@ -442,6 +445,101 @@ def _check_props(
     )
 
 
+def to_well_test_result(
+    props: pd.DataFrame,
+    reservoir: UneftReservoirDB,
+    well_test: WellTest,
+    on_date: date,
+) -> WellTestResult:
+    """Текущий замер для шаблона ГДИС из рассчитанных свойств ``owc_resp``.
+
+    Чистый маппер без обращений к БД: вид исследования и цель берутся
+    из общих маппингов ``WELL_TEST_NAMES`` / ``WELL_TEST_PURPOSES``,
+    ствол уже вычислен в ``props``, а при пустой инклинометрии
+    рассчитанное давление в ГВК приходит как ``NaN`` и переводится
+    в ``None``.
+    """
+    owc_pressure = props["owc_pressure"].item()
+    return cast(
+        WellTestResult,
+        {
+            "field": props["field"].item(),
+            "reservoir": reservoir.name.replace("(Руд)", ""),
+            "report_reservoir": props["reservoir"].item(),
+            "well": props["well"].item(),
+            "branch": props["branch"].item(),
+            "well_type": props["well_mode_sdes"].item(),
+            "well_test": WELL_TEST_NAMES[well_test],
+            "end_date": on_date,
+            "permeability": None,
+            "skin_factor": None,
+            "resp_owc": None if pd.isna(owc_pressure) else float(owc_pressure),
+            "prod_index": None,
+            "frac_length": None,
+            "reliability": None,
+            "isobars": None,
+            "purpose": WELL_TEST_PURPOSES[well_test],
+        },
+    )
+
+
+async def prepare_owc_resp_data(
+    field: UneftFieldDB,
+    reservoir: UneftReservoirDB,
+    well: str,
+    pressure: float,
+    depth: float,
+    on_date: date,
+    dao: OwcRespReporter,
+    pool: ProcessPoolManager,
+) -> dict[str, pd.DataFrame]:
+    """Загрузить и один раз пересчитать данные ``owc_resp``.
+
+    Рассчитанные ``dfs`` переиспользуются и файлами ``owc_resp``, и
+    шаблоном ГДИС, поэтому загрузка выделена отдельно от генерации.
+    """
+    dfs = await dao.read_all(
+        field_id=field.id,
+        reservoir_id=reservoir.id,
+        well=well,
+        on_date=on_date,
+    )
+    _check_props(dfs["props"], field, reservoir, well, on_date)
+    dfs["props"] = await pool.run(
+        _calc_pressures, dfs["props"], dfs["depths"], pressure, depth
+    )
+    return dfs
+
+
+async def generate_owc_resp_files(
+    dfs: dict[str, pd.DataFrame],
+    path: Path,
+    calculator_template: Path,
+    analytics_template: Path,
+    rn_vega_template: Path,
+    well_test: WellTest,
+    pool: ProcessPoolManager,
+) -> None:
+    """Сформировать Excel-файлы ``owc_resp`` без упаковки в архив.
+
+    Файлы заполняются параллельно; ошибка любого из них отменяет
+    остальные (fail-fast), чтобы неполный набор не попадал в архив.
+    """
+    async with asyncio.TaskGroup() as tg:
+        tg.create_task(
+            pool.run(_process_calculator, dfs, path, calculator_template)
+        )
+        tg.create_task(
+            pool.run(
+                _process_analytics, dfs, well_test, path, analytics_template
+            )
+        )
+        if well_test is WellTest.complex:
+            tg.create_task(
+                pool.run(_process_rn_vega, dfs, path, rn_vega_template)
+            )
+
+
 async def owc_resp_report(
     path: Path,
     calculator_template: Path,
@@ -457,27 +555,16 @@ async def owc_resp_report(
     dao: OwcRespReporter,
     pool: ProcessPoolManager,
 ) -> None:
-    dfs = await dao.read_all(
-        field_id=field.id,
-        reservoir_id=reservoir.id,
-        well=well,
-        on_date=on_date,
+    dfs = await prepare_owc_resp_data(
+        field, reservoir, well, pressure, depth, on_date, dao, pool
     )
-    _check_props(dfs["props"], field, reservoir, well, on_date)
-    dfs["props"] = await pool.run(
-        _calc_pressures, dfs["props"], dfs["depths"], pressure, depth
+    await generate_owc_resp_files(
+        dfs,
+        path,
+        calculator_template,
+        analytics_template,
+        rn_vega_template,
+        well_test,
+        pool,
     )
-    async with asyncio.TaskGroup() as tg:
-        tg.create_task(
-            pool.run(_process_calculator, dfs, path, calculator_template)
-        )
-        tg.create_task(
-            pool.run(
-                _process_analytics, dfs, well_test, path, analytics_template
-            )
-        )
-        if well_test is WellTest.complex:
-            tg.create_task(
-                pool.run(_process_rn_vega, dfs, path, rn_vega_template)
-            )
     make_archive(str(path), "zip", root_dir=path)

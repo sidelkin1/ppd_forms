@@ -203,11 +203,11 @@
 **Files:**
 - Verify: все изменённые и созданные файлы из Task 1–3.
 
-- [ ] Запустить полный набор тестов: `uv run pytest` (все unit- и integration-тесты зелёные).
-- [ ] Запустить линтер и проверку форматирования: `uv run ruff check app/ tests/` и `uv run ruff format --check app/ tests/`.
-- [ ] Запустить проверку типов: `uv run mypy app/`.
-- [ ] Проверить отсутствие смешения кириллических `Н`/`Р` и латинских `H`/`P` в обозначениях `Hст`/`Pпл` в `app/core/models/enums/well_test.py`, `app/core/services/reports/owc_resp.py`, `app/api/config/yaml/reports.yaml`, `tests/` (в области `owc_resp`) и `docs/app/reports/owc_resp.md`.
-- [ ] Проверить соблюдение правил из `AGENTS.md`: порядок секций в изменённых модулях (константы наверху, приватные перед публичными), отсутствие циклических и приватных импортов между `owc_resp.py` и `well_test.py`.
+- [x] Запустить полный набор тестов: `uv run pytest` (все unit- и integration-тесты зелёные). — 240 passed, 1 skipped.
+- [x] Запустить линтер и проверку форматирования: `uv run ruff check app/ tests/` и `uv run ruff format --check app/ tests/`. — только до-существующие экологические EXE002 (права 755 на WSL-монтировании, помечаются по всему репозиторию включая нетронутые файлы); формат — 482 файла чисты.
+- [x] Запустить проверку типов: `uv run mypy app/`. — no issues in 435 source files.
+- [x] Проверить отсутствие смешения кириллических `Н`/`Р` и латинских `H`/`P` в обозначениях `Hст`/`Pпл` в `app/core/models/enums/well_test.py`, `app/core/services/reports/owc_resp.py`, `app/api/config/yaml/reports.yaml`, `tests/` (в области `owc_resp`) и `docs/app/reports/owc_resp.md`. — код, секция `owc_resp` в `reports.yaml` и тесты чисты (латинские `H`/`P`); оставшиеся кириллические `Рпл` в `docs/app/reports/owc_resp.md` — до-существующие, их исправление запланировано в Task 5; вхождения в секциях `mmb`/`isobar` и `isobar`-тестах вне области (внешние заголовки не изменяются).
+- [x] Проверить соблюдение правил из `AGENTS.md`: порядок секций в изменённых модулях (константы наверху, приватные перед публичными), отсутствие циклических и приватных импортов между `owc_resp.py` и `well_test.py`. — соблюдён; единственное отклонение (`_load_replace` внизу `arq.py`) — до-существующий код, не затронутый веткой; `owc_resp.py` и `well_test.py` не импортируют друг друга.
 
 ### Task 5: Update documentation
 

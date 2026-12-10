@@ -52,11 +52,17 @@ def _select_facility_radius(diameter: SQLColumnExpression) -> ScalarSelect:
     Неположительный диаметр — незаполненное значение: отфильтровывается,
     поэтому подзапрос возвращает ``NULL`` и ``COALESCE`` в
     ``select_properties`` переходит к следующему источнику.
+
+    Диаметры берутся по эксплуатационной колонне базового номера
+    скважины: конструкция заведена за ``UWI`` без суффикса ствола,
+    поэтому у выбранного ствола она ищется по
+    ``coalesce(parent_uwi, uwi)``. Иначе подзапрос возвращал ``NULL``
+    и радиус не попадал в отчёт.
     """
     return (
         select(func.max(diameter) / 2)
         .where(
-            WellFacility.uwi == WellHdr.uwi,
+            WellFacility.uwi == func.coalesce(WellHdr.parent_uwi, WellHdr.uwi),
             WellFacility.facility_grp == _WELL_FACILITY_GRP,
             WellFacility.facility_id == _WELL_FACILITY_ID,
             diameter > 0,
@@ -67,11 +73,16 @@ def _select_facility_radius(diameter: SQLColumnExpression) -> ScalarSelect:
 
 
 def _select_well_radius():
-    """Радиус скважины; дубликаты сводятся к одному значению."""
+    """Радиус скважины; дубликаты сводятся к одному значению.
+
+    Справочный радиус, как и диаметры эксплуатационной колонны,
+    заведён за базовым номером скважины, поэтому у выбранного ствола он
+    ищется по ``coalesce(parent_uwi, uwi)``.
+    """
     return (
         select(func.max(WellHdrPty.num_val))
         .where(
-            WellHdrPty.uwi == WellHdr.uwi,
+            WellHdrPty.uwi == func.coalesce(WellHdr.parent_uwi, WellHdr.uwi),
             WellHdrPty.property_id == _WELL_RADIUS_PROPERTY_ID,
         )
         .scalar_subquery()
@@ -130,8 +141,9 @@ def select_properties() -> Select:
         ),
         select_top_perf().label("top_perf"),
         select_bottom_perf().label("bottom_perf"),
-        # приоритет источников радиуса: внутренний диаметр колонны,
-        # затем внешний, затем справочный радиус из WELL_HDR_PTY
+        # приоритет источников радиуса: внутренний диаметр э/к базового
+        # номера скважины, затем внешний, затем справочный радиус
+        # из WELL_HDR_PTY
         func.coalesce(
             _select_facility_radius(WellFacility.inner_diameter),
             _select_facility_radius(WellFacility.outer_diameter),

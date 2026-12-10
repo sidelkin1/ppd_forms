@@ -138,15 +138,12 @@ def test_to_well_test_result_maps_props(
     assert type(result["end_date"]) is date
     assert result["resp_owc"] == 132.0
     # в owc_resp отсутствуют — остаются пустыми
-    for key in (
-        "permeability",
-        "skin_factor",
-        "prod_index",
-        "frac_length",
-        "reliability",
-        "isobars",
-    ):
-        assert result[key] is None, key
+    assert result["permeability"] is None
+    assert result["skin_factor"] is None
+    assert result["prod_index"] is None
+    assert result["frac_length"] is None
+    assert result["reliability"] is None
+    assert result["isobars"] is None
     # латинские H (U+0048) и P (U+0050) без кириллических Н/Р
     assert "Н" not in result["well_test"]
     assert "Р" not in result["purpose"]

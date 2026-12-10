@@ -8,8 +8,12 @@ import pandas as pd
 import pytest
 
 from app.core.models.dto import UneftReservoirDB, WellTestResult
+from app.core.models.dto.db.field_list import UneftFieldDB
 from app.core.models.enums import WellTest
-from app.core.services.reports.owc_resp import to_well_test_result
+from app.core.services.reports.owc_resp import (
+    _check_props,
+    to_well_test_result,
+)
 from app.core.services.reports.well_test import _process_data
 from app.infrastructure.db.dao.sql.reporters.ofm_well_test import PERF_COLUMNS
 
@@ -44,6 +48,18 @@ _NEIGHB_COLUMNS = (
     "well",
     "reservoir",
     "distance",
+)
+
+# локальная выборка соседних ГДИС (select_neighb_tests): «well_layer»
+# приходит именно отсюда, а «distance» — из OFM-выборки соседей
+_NEIGHB_TEST_COLUMNS = (
+    "field",
+    "well",
+    "reservoir",
+    "well_type",
+    "well_test",
+    "end_date",
+    "resp_owc",
     "well_layer",
 )
 
@@ -68,6 +84,10 @@ def _reservoir() -> UneftReservoirDB:
     return UneftReservoirDB(id=1, name="Вз(Руд)")
 
 
+def _field() -> UneftFieldDB:
+    return UneftFieldDB(id=1, name="Котовское")
+
+
 def _result(
     well_test: WellTest, owc_pressure: float = 132.0
 ) -> WellTestResult:
@@ -85,7 +105,7 @@ def _dfs() -> dict[str, pd.DataFrame]:
         "pvt": pd.DataFrame(
             {"reservoir": ["Вз"], "p_init": [150.0], "p_bubble": [100.0]}
         ),
-        "neighb_tests": pd.DataFrame(columns=["field", "well", "reservoir"]),
+        "neighb_tests": pd.DataFrame(columns=list(_NEIGHB_TEST_COLUMNS)),
         "neighbs": pd.DataFrame(columns=list(_NEIGHB_COLUMNS)),
     }
 
@@ -194,3 +214,25 @@ def test_to_well_test_result_without_resp_owc_fills_template(
     assert ws["C10"].value == "ГДИС"
     # замер без давления: ячейка ряда давления пустая
     assert ws["M10"].value is None
+
+
+def test_check_props_accepts_single_row() -> None:
+    _check_props(_props(), _field(), _reservoir(), "303", _ON_DATE)
+
+
+def test_check_props_rejects_empty_selection() -> None:
+    with pytest.raises(ValueError, match="Нет данных по скважине 303"):
+        _check_props(
+            pd.DataFrame(columns=["field"]),
+            _field(),
+            _reservoir(),
+            "303",
+            _ON_DATE,
+        )
+
+
+def test_check_props_rejects_ambiguous_selection() -> None:
+    props = pd.DataFrame({"field": ["Котовское", "Котовское"]})
+
+    with pytest.raises(ValueError, match="Неоднозначные данные"):
+        _check_props(props, _field(), _reservoir(), "303", _ON_DATE)

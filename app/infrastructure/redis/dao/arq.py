@@ -19,9 +19,12 @@ logger = logging.getLogger(__name__)
 
 
 def _error_message(error: BaseException) -> str:
-    # str() у ExceptionGroup не содержит текст самой ошибки
+    # str() у ExceptionGroup не содержит текст самой ошибки, а вложенные
+    # TaskGroup (например, в отчёте owc_resp) оборачивают её ещё в одну
+    # группу — разворачиваем рекурсивно, чтобы в интерфейс попадала
+    # настоящая причина, а не «unhandled errors in a TaskGroup».
     if isinstance(error, BaseExceptionGroup):
-        return "; ".join(str(e) for e in error.exceptions)
+        return "; ".join(_error_message(e) for e in error.exceptions)
     return str(error)
 
 

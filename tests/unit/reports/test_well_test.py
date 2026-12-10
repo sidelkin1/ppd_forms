@@ -121,6 +121,7 @@ class _GenerateDao:
 
     def __init__(self, dfs: dict[str, pd.DataFrame]) -> None:
         self.dfs = dfs
+        self.read_all_args: dict[str, Any] | None = None
 
     async def read_all(
         self,
@@ -130,6 +131,12 @@ class _GenerateDao:
         gdis_period: int,
         radius: float,
     ) -> dict[str, pd.DataFrame]:
+        self.read_all_args = {
+            "results": results,
+            "gtm_period": gtm_period,
+            "gdis_period": gdis_period,
+            "radius": radius,
+        }
         return self.dfs
 
 
@@ -701,13 +708,14 @@ async def test_generate_well_test_report_fills_template_without_archive(
     history = _history(_history_row())
     dfs = _report_dfs(history, _perfs(), _gtms())
     dao = _GenerateDao(dfs)
+    results = [_current_result(branch="303")]
     pool = ProcessPoolManager(max_workers=1)
     try:
         await generate_well_test_report(
             tmp_path,
             well_test_template,
             well_test_arrow,
-            [_current_result(branch="303")],
+            results,
             12,
             5,
             1.0,
@@ -716,6 +724,13 @@ async def test_generate_well_test_report_fills_template_without_archive(
         )
     finally:
         pool.close()
+
+    # параметры и текущий замер доходят до чтения истории без изменений
+    assert dao.read_all_args is not None
+    assert dao.read_all_args["results"] is results
+    assert dao.read_all_args["gtm_period"] == 12
+    assert dao.read_all_args["gdis_period"] == 5
+    assert dao.read_all_args["radius"] == 1.0
 
     report = tmp_path / well_test_template.name
     assert report.is_file()

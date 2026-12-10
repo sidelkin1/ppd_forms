@@ -367,8 +367,8 @@ make_archive(str(path), "zip", root_dir=path)
 
 > **DAO context**: pick the right context manager from `ctx` based on data sources:
 > - `ctx["local_dao"]()` — PostgreSQL-only reports (e.g. `profile`, `inj_loss`, `matrix`)
-> - `ctx["ofm_dao"]()` — Oracle-only reports (e.g. `opp_per_year`, `fnv`, `matbal`, `owc_resp`)
-> - `ctx["ofm_local_dao"]()` — mixed reports (e.g. `well_test`)
+> - `ctx["ofm_dao"]()` — Oracle-only reports (e.g. `opp_per_year`, `fnv`, `matbal`)
+> - `ctx["ofm_local_dao"]()` — mixed reports (e.g. `well_test`, `owc_resp`)
 > - `ctx["ofm_redis_dao"]()`, `ctx["local_dao"]()`, etc. — for other combinations
 
 ---

@@ -182,21 +182,21 @@
 - Modify: `tests/mocks/holder.py`
 - Modify: `tests/integration/test_reports.py`
 
-- [ ] В `app/core/services/entrypoints/arq.py` обновить `create_owc_resp_report`:
+- [x] В `app/core/services/entrypoints/arq.py` обновить `create_owc_resp_report`:
   - перевести контекст БД с `ctx["ofm_dao"]()` на `ctx["ofm_local_dao"]()`;
   - получить дефолтные параметры через `defaults = get_well_test_defaults()`;
   - вызвать `dfs = await prepare_owc_resp_data(...)` и `result = to_well_test_result(dfs["props"], response.task.reservoir, response.task.well_test, response.task.on_date)`;
   - запустить в `async with asyncio.TaskGroup() as tg:` параллельно `generate_owc_resp_files(...)` и `generate_well_test_report(..., results=[result], gtm_period=defaults.gtm_period, gdis_period=defaults.gdis_period, radius=defaults.radius, dao=holder.well_test_history_reporter, pool=ctx["pool"])`;
   - после выхода из контекста БД (`async with ctx["ofm_local_dao"]()`) выполнить один `make_archive(str(path), "zip", root_dir=path)`.
-- [ ] Проверить, что при исключении в любой из задач `TaskGroup` (например, ошибка БД или генерации `well_test_template.xlsx`) исключение не подавляется и `<path>.zip` не создаётся (fail-fast).
-- [ ] В `tests/mocks/holder.py` добавить свойство `db_ofm_well_test_reporter`, возвращающее `OfmWellTestMock(self.kwargs["ofm_pool"])`, чтобы `HolderMock.well_test_history_reporter` работал в интеграционных тестах поверх реального `local_pool` (PostgreSQL) и мока OFM.
-- [ ] В `tests/integration/test_reports.py` добавить интеграционные тесты для `create_owc_resp_report`:
+- [x] Проверить, что при исключении в любой из задач `TaskGroup` (например, ошибка БД или генерации `well_test_template.xlsx`) исключение не подавляется и `<path>.zip` не создаётся (fail-fast).
+- [x] В `tests/mocks/holder.py` добавить свойство `db_ofm_well_test_reporter`, возвращающее `OfmWellTestMock(self.kwargs["ofm_pool"])`, чтобы `HolderMock.well_test_history_reporter` работал в интеграционных тестах поверх реального `local_pool` (PostgreSQL) и мока OFM.
+- [x] В `tests/integration/test_reports.py` добавить интеграционные тесты для `create_owc_resp_report`:
   - сквозной прогон для `static_level`, `pressure`, `complex` (и кейса с пустой инклинометрией):
     - проверить содержимое итогового ZIP-архива: для `static_level`/`pressure` — `owc_resp_template.xlsx`, `analytics_template.xlsx`, `well_test_template.xlsx`; для `complex` — дополнительно `rn_vega_template.xlsx`;
     - проверить в `well_test_template.xlsx` заголовок `отчет!B3` (с `"Hст"` / `"Pпл"` / `"ГДИС"`), дату `E4`, объект `E5`, цель `E6` (`"Pпл"` / `"Pпл + ФЕС пласта"` с латинской `P`), строку текущего замера (включая `resp_owc` или `None` при пустой инклинометрии) и данные на `Лист1` (в т.ч. историю из локальной PostgreSQL);
     - проверить, что `OwcRespReporter.read_all` вызывается ровно один раз;
   - fail-fast тест: при ошибке в `well_test_history_reporter.read_all` задача `create_owc_resp_report` падает с исключением и ZIP-архив не создаётся.
-- [ ] Запустить `uv run pytest tests/integration/test_reports.py -k owc_resp`, затем полный `uv run pytest`.
+- [x] Запустить `uv run pytest tests/integration/test_reports.py -k owc_resp`, затем полный `uv run pytest`.
 
 ### Task 4: Verify acceptance criteria
 

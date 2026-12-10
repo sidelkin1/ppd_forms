@@ -196,12 +196,16 @@ class OwcRespMock(OwcRespReporter):
         self.empty_optional = empty_optional
         self.missing_bottom_perf = missing_bottom_perf
         self.empty_frac = empty_frac
+        # сколько раз отчёт читал свойства — для проверки единственной
+        # загрузки при параллельной сборке файлов
+        self.read_all_calls = 0
 
     def _optional(self, value: Any) -> Any:
         """Необязательное свойство: пусто, если OFM его не отдал."""
         return None if self.empty_optional else value
 
     async def read_all(self, **params) -> dict[str, pd.DataFrame]:
+        self.read_all_calls += 1
         # NULL из ТР/МЭР приходит как NaN числовой колонки read_sql_query
         rates_missing = self.empty_rates or self.empty_optional
         rate = float("nan") if rates_missing else None
@@ -332,11 +336,22 @@ class OfmWellTestMock(OfmWellTestReporter):
                 }
             )
         if key == "neighbs":
+            # схема как у select_ofm_neighbs: расстояние входит в выборку
             return pd.DataFrame(
                 {
                     "field": ["F1"],
                     "well": ["W1"],
                     "reservoir": ["R1"],
+                    "distance": [0.5],
+                }
+            )
+        if key == "pvt":
+            # схема как у select_pvt_props: объект и давления насыщения
+            return pd.DataFrame(
+                {
+                    "reservoir": ["R1"],
+                    "p_init": [150.0],
+                    "p_bubble": [100.0],
                 }
             )
         return pd.DataFrame()

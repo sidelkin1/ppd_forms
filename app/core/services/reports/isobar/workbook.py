@@ -1,6 +1,7 @@
 """Запись книги: формулы шаблона, строки и сохранение."""
 
 import time
+from collections.abc import Sequence
 from copy import copy
 from datetime import date
 from pathlib import Path
@@ -8,13 +9,16 @@ from typing import Any
 
 import openpyxl
 import pandas as pd
-from openpyxl.cell.rich_text import CellRichText
+from openpyxl.cell.rich_text import CellRichText, TextBlock
+from openpyxl.cell.text import InlineFont
 from openpyxl.formula.translate import Translator
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.writer.excel import save_workbook
 
 from .columns import (
+    AGGREGATE_SEPARATOR,
+    COL_AGGREGATES,
     COL_STATUS,
     DATE_COLUMNS,
     DATE_FORMAT,
@@ -130,11 +134,63 @@ def _mark_synthetic_status(cell: Any, color: str) -> None:
     cell.value = f"[{cell.value}]"
 
 
+def _inline_font(base_font: Any, color: str | None) -> InlineFont:
+    """Курсивный шрифт фрагмента с цветом или цветом базового шрифта."""
+    font_color = copy(base_font.color) if color is None else color
+    return InlineFont(
+        rFont=base_font.name,
+        charset=base_font.charset,
+        family=base_font.family,
+        b=base_font.b,
+        i=True,
+        strike=base_font.strike,
+        outline=base_font.outline,
+        shadow=base_font.shadow,
+        condense=base_font.condense,
+        extend=base_font.extend,
+        color=font_color,
+        sz=base_font.sz,
+        u=base_font.u,
+        vertAlign=base_font.vertAlign,
+        scheme=base_font.scheme,
+    )
+
+
+def _write_aggregates(
+    cell: Any,
+    parts: Sequence[tuple[str, str]],
+    base_font: Any,
+) -> None:
+    """Пишет агрегаты столбца R: текст, курсив и цвет каждого фрагмента."""
+    if not parts:
+        cell.font = copy(base_font)
+        cell.value = None
+        return
+    if len(parts) == 1:
+        text, color = parts[0]
+        cell.value = text
+        cell.font = _inline_font(base_font, color)
+        return
+    rich = CellRichText()
+    for index, (text, color) in enumerate(parts):
+        if index:
+            rich.append(
+                TextBlock(
+                    _inline_font(base_font, None),
+                    AGGREGATE_SEPARATOR,
+                )
+            )
+        rich.append(TextBlock(_inline_font(base_font, color), text))
+    cell.value = rich
+    cell.font = _inline_font(base_font, None)
+
+
 def _write_row(
     ws: Worksheet,
     row_number: int,
     row: Any,
     translators: dict[int, Translator],
+    styles: list[dict[str, Any]],
 ) -> None:
     """Пишет строку отчёта: значения по колонкам и копии формул."""
     for column in range(1, LAST_COLUMN + 1):
@@ -147,9 +203,16 @@ def _write_row(
         cell.value = value
         if column in DATE_COLUMNS:
             cell.number_format = DATE_FORMAT
+    status_cell = ws.cell(row_number, COL_STATUS)
+    status_cell.font = copy(styles[COL_STATUS - 1]["font"])
     color = SYNTHETIC_STATUS_COLORS.get(str(row.status))
     if color is not None:
-        _mark_synthetic_status(ws.cell(row_number, COL_STATUS), color)
+        _mark_synthetic_status(status_cell, color)
+    _write_aggregates(
+        ws.cell(row_number, COL_AGGREGATES),
+        row.aggregates,
+        styles[COL_AGGREGATES - 1]["font"],
+    )
     for column, translator in translators.items():
         letter = get_column_letter(column)
         ws.cell(row_number, column).value = translator.translate_formula(
@@ -191,7 +254,7 @@ def _fill_workbook(
             row_number = FIRST_ROW + index
             if row_number > last_template_row:
                 _copy_styles(ws, row_number, styles)
-            _write_row(ws, row_number, row, translators)
+            _write_row(ws, row_number, row, translators, styles)
         timings["time_write"] = round(time.perf_counter() - start, 1)
         new_count = len(df)
         if new_count < old_count:

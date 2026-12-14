@@ -101,20 +101,20 @@
 - Modify: `tests/mocks/reporters.py`
 - Modify: `tests/integration/test_reports.py`
 
-- [ ] В `workbook.py` добавить приватные функции `_inline_font(base_font, color)` и `_write_aggregates(cell, parts, base_font)`:
+- [x] В `workbook.py` добавить приватные функции `_inline_font(base_font, color)` и `_write_aggregates(cell, parts, base_font)`:
   - при пустом `parts` сбрасывать `cell.font = copy(base_font)` и оставлять `cell.value = None` (исключает наследование цвета/курсива от старых строк загруженного шаблона);
   - при одном элементе `parts` записывать строку в `cell.value` и применять копию `base_font` с `italic=True` и цветом элемента;
   - при нескольких элементах собирать `CellRichText`, чередуя `TextBlock(_inline_font(base_font, color), text)` и `TextBlock(_inline_font(base_font, None), AGGREGATE_SEPARATOR)` (весь текст курсивом, у каждого агрегата свой цвет, у разделителя ` + ` цвет базового шрифта шаблона).
-- [ ] В `_write_row()` передавать базовые шрифты колонок `COL_STATUS` и `COL_AGGREGATES` (из `styles`), сбрасывая `cell.font` в колонке `COL_STATUS` перед применением `_mark_synthetic_status()` и вызывая `_write_aggregates()` для `COL_AGGREGATES`.
-- [ ] Добавить в `tests/unit/reports/test_isobar_workbook.py` тесты `_write_aggregates`: пустое значение, одиночный агрегат (текст, курсив, цвет), несколько агрегатов (round-trip через `save_workbook` + `load_workbook` для плоского текста `"[нет ИП] + [НЛД - Бш, Вр] + [открыт. перф. - Тур]"` и `load_workbook(..., rich_text=True)` с проверкой текста, `i=True` и `color.rgb` каждого `TextBlock`), а также сброс шрифта при перезаписи ячейки шаблона.
-- [ ] Расширить `OfmIsobarMock` (`tests/mocks/reporters.py`) и `test_isobar_report` (`tests/integration/test_reports.py`) контрольными строками для проверки в итоговой книге:
+- [x] В `_write_row()` передавать базовые шрифты колонок `COL_STATUS` и `COL_AGGREGATES` (из `styles`), сбрасывая `cell.font` в колонке `COL_STATUS` перед применением `_mark_synthetic_status()` и вызывая `_write_aggregates()` для `COL_AGGREGATES`.
+- [x] Добавить в `tests/unit/reports/test_isobar_workbook.py` тесты `_write_aggregates`: пустое значение, одиночный агрегат (текст, курсив, цвет), несколько агрегатов (round-trip через `save_workbook` + `load_workbook` для плоского текста `"[нет ИП] + [НЛД - Бш, Вр] + [открыт. перф. - Тур]"` и `load_workbook(..., rich_text=True)` с проверкой текста, `i=True` и `color.rgb` каждого `TextBlock`), а также сброс шрифта при перезаписи ячейки шаблона.
+- [x] Расширить `OfmIsobarMock` (`tests/mocks/reporters.py`) и `test_isobar_report` (`tests/integration/test_reports.py`) контрольными строками для проверки в итоговой книге:
   - текущего фонда с `has_open_perf=1` и пустой `R`;
   - текущего фонда с одиночным `[нет ИП]` (зелёный курсив);
   - текущего фонда с составным агрегатом (например, `[нет ИП] + [НЛД - ...] + [открыт. перф. - ...]` — проверка и плоского текста, и `CellRichText` с цветами блоков);
   - `стар. ствол` с текущим стволом на объекте (`R` пустая) и без текущего ствола (`[нет текущ. ствола]`, серый курсив);
   - строк `НЛД` и `открыт. перф.` (`R` пустая);
   - актуализировать `ws.max_row` и `ws.auto_filter.ref`, не ломая существующие проверки W1–W7 и диагностик.
-- [ ] Запустить `uv run pytest tests/unit/reports/ tests/integration/test_reports.py -k isobar`, затем полный `uv run pytest` — все тесты должны пройти перед Task 4.
+- [x] Запустить `uv run pytest tests/unit/reports/ tests/integration/test_reports.py -k isobar`, затем полный `uv run pytest` — все тесты должны пройти перед Task 4.
 
 ### Task 4: Проверить SQL-запросы на реальной OFM/Oracle из Docker-контейнера (`worker.Dockerfile`)
 

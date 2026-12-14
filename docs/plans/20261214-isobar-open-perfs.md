@@ -73,16 +73,16 @@
 - Modify: `app/core/services/reports/isobar/preparation.py`
 - Create: `tests/unit/reports/test_isobar_aggregates.py`
 
-- [ ] В `columns.py` добавить `COL_AGGREGATES = 18  # R` и константы агрегатов: `AGGREGATE_NO_PERF = "нет ИП"`, `AGGREGATE_NO_CURRENT = "нет текущ. ствола"`, `AGGREGATE_SEPARATOR = " + "`, `AGGREGATE_NO_PERF_COLOR = "FF008000"` (зелёный). Для `НЛД`, `открыт. перф.` и `нет текущ. ствола` переиспользовать цвета из `SYNTHETIC_STATUS_COLORS` (`FFFF0000`, `FF2E75B6`, `FF808080`).
-- [ ] В `preparation.py` объявить константу `_SYNTHETIC_STATUSES = frozenset(status.value for status in IsobarStatus)` в блоке констант наверху модуля и реализовать приватную функцию `_fill_aggregates(df: pd.DataFrame) -> pd.DataFrame` (в блоке приватных функций перед публичными), добавляющую колонку `aggregates` — кортеж пар `(text, argb_color)` для каждой строки (пустой кортеж `()`, если агрегатов нет):
+- [x] В `columns.py` добавить `COL_AGGREGATES = 18  # R` и константы агрегатов: `AGGREGATE_NO_PERF = "нет ИП"`, `AGGREGATE_NO_CURRENT = "нет текущ. ствола"`, `AGGREGATE_SEPARATOR = " + "`, `AGGREGATE_NO_PERF_COLOR = "FF008000"` (зелёный). Для `НЛД`, `открыт. перф.` и `нет текущ. ствола` переиспользовать цвета из `SYNTHETIC_STATUS_COLORS` (`FFFF0000`, `FF2E75B6`, `FF808080`).
+- [x] В `preparation.py` объявить константу `_SYNTHETIC_STATUSES = frozenset(status.value for status in IsobarStatus)` в блоке констант наверху модуля и реализовать приватную функцию `_fill_aggregates(df: pd.DataFrame) -> pd.DataFrame` (в блоке приватных функций перед публичными), добавляющую колонку `aggregates` — кортеж пар `(text, argb_color)` для каждой строки (пустой кортеж `()`, если агрегатов нет):
   - для строк текущего фонда (`~df["status"].isin(_SYNTHETIC_STATUSES)`):
     1. если `not bool(has_open_perf)` (пустые/0/False считаются отсутствием ИП) — добавить `("[нет ИП]", AGGREGATE_NO_PERF_COLOR)`;
     2. собрать уникальные `cid` других объектов (`other_cid != row_cid`) того же ствола `(field, well_name)` со статусом `IsobarStatus.nld.value`, отсортировать через `_natural_key` и при наличии добавить `(f"[НЛД - {', '.join(cids)}]", SYNTHETIC_STATUS_COLORS[IsobarStatus.nld.value])`;
     3. собрать уникальные `cid` других объектов (`other_cid != row_cid`) того же ствола `(field, well_name)` со статусом `IsobarStatus.open_perf.value`, отсортировать через `_natural_key` и при наличии добавить `(f"[открыт. перф. - {', '.join(cids)}]", SYNTHETIC_STATUS_COLORS[IsobarStatus.open_perf.value])`;
   - для строк `IsobarStatus.old_wellbore.value` (`стар. ствол`): проверить, есть ли хотя бы одна строка текущего фонда с тем же `(field, parent, cid)`; если нет — добавить `("[нет текущ. ствола]", SYNTHETIC_STATUS_COLORS[IsobarStatus.old_wellbore.value])`;
   - для строк `НЛД` и `открыт. перф.` оставлять `()`.
-- [ ] Вызвать `_fill_aggregates(df)` в `prepare_dataframe()` (после склейки и до/после сортировки — результат не зависит от порядка строк благодаря сортировке `cid` через `_natural_key`).
-- [ ] Написать unit-тесты в `tests/unit/reports/test_isobar_aggregates.py`, покрывающие:
+- [x] Вызвать `_fill_aggregates(df)` в `prepare_dataframe()` (после склейки и до/после сортировки — результат не зависит от порядка строк благодаря сортировке `cid` через `_natural_key`).
+- [x] Написать unit-тесты в `tests/unit/reports/test_isobar_aggregates.py`, покрывающие:
   - текущий фонд с `has_open_perf=1` без перфораций на других объектах (`()`);
   - текущий фонд с `has_open_perf=0` (`[нет ИП]`);
   - текущий фонд с НЛД на нескольких других объектах (дедупликация и естественная сортировка `cid`);
@@ -91,7 +91,7 @@
   - изоляцию по стволу `(field, well_name)`: НЛД/открытая перфорация на `303` не попадает в строку `303B1` и наоборот;
   - `стар. ствол` при наличии текущего ствола по `(field, parent, cid)` (`()`) и при его отсутствии (`[нет текущ. ствола]`, в т.ч. когда текущий ствол есть на другом объекте);
   - пустые агрегаты для строк со статусами `НЛД` и `открыт. перф.`.
-- [ ] Запустить `uv run pytest` — все тесты должны пройти перед Task 3.
+- [x] Запустить `uv run pytest` — все тесты должны пройти перед Task 3.
 
 ### Task 3: Записать и оформить агрегаты в столбце R Excel-книги
 

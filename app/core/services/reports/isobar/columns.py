@@ -21,6 +21,7 @@ COL_PREV_STATUS = 14  # N
 COL_RESP = 15  # O
 COL_DATE = 16  # P
 COL_WELL_TEST = 17  # Q
+COL_AGGREGATES = 18  # R
 COL_FAILED_RESP = 29  # AC
 COL_FAILED_DATE = 30  # AD
 COL_FAILED_TEST = 31  # AE
@@ -94,3 +95,8 @@ SYNTHETIC_STATUS_COLORS = {
     IsobarStatus.nld.value: "FFFF0000",  # красный
     IsobarStatus.open_perf.value: "FF2E75B6",  # синий
 }
+
+AGGREGATE_NO_PERF = "нет ИП"
+AGGREGATE_NO_CURRENT = "нет текущ. ствола"
+AGGREGATE_SEPARATOR = " + "
+AGGREGATE_NO_PERF_COLOR = "FF008000"  # зелёный

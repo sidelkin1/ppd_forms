@@ -135,7 +135,7 @@ def _mark_synthetic_status(cell: Any, color: str) -> None:
 
 
 def _inline_font(base_font: Any, color: str | None) -> InlineFont:
-    """Курсивный шрифт фрагмента с цветом или цветом базового шрифта."""
+    """Курсивный шрифт фрагмента rich text с цветом или цветом шаблона."""
     font_color = copy(base_font.color) if color is None else color
     return InlineFont(
         rFont=base_font.name,
@@ -156,6 +156,21 @@ def _inline_font(base_font: Any, color: str | None) -> InlineFont:
     )
 
 
+def _aggregate_font(base_font: Any, color: str | None) -> Any:
+    """Курсивный шрифт ячейки столбца R с цветом агрегата или шаблона.
+
+    Для шрифта ячейки используется обычный ``Font``, а не ``InlineFont``:
+    ``InlineFont`` сериализуется тегом ``RPrElt`` и внутри ``<fonts>``
+    ``styles.xml`` даёт невалидный OOXML, из-за чего Excel считает файл
+    повреждённым.
+    """
+    font = copy(base_font)
+    font.italic = True
+    if color is not None:
+        font.color = color
+    return font
+
+
 def _write_aggregates(
     cell: Any,
     parts: Sequence[tuple[str, str]],
@@ -169,7 +184,7 @@ def _write_aggregates(
     if len(parts) == 1:
         text, color = parts[0]
         cell.value = text
-        cell.font = _inline_font(base_font, color)
+        cell.font = _aggregate_font(base_font, color)
         return
     rich = CellRichText()
     for index, (text, color) in enumerate(parts):
@@ -182,7 +197,7 @@ def _write_aggregates(
             )
         rich.append(TextBlock(_inline_font(base_font, color), text))
     cell.value = rich
-    cell.font = _inline_font(base_font, None)
+    cell.font = _aggregate_font(base_font, None)
 
 
 def _write_row(

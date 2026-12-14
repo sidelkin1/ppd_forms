@@ -1,5 +1,7 @@
 """Тесты приведения текста и записи агрегатов «Изобары»."""
 
+import re
+import zipfile
 from copy import copy
 from pathlib import Path
 from typing import Any
@@ -124,3 +126,37 @@ def test_write_aggregates_multiple_parts_round_trip(
         SYNTHETIC_STATUS_COLORS["открыт. перф."],
     ]
     rich_wb.close()
+
+
+def test_write_aggregates_cell_font_serializes_as_font(
+    tmp_path: Path,
+) -> None:
+    """Шрифт ячейки R сериализуется тегом ``<font>``, а не ``<RPrElt>``.
+
+    ``InlineFont`` в ``<fonts>`` даёт невалидный OOXML, из-за чего Excel
+    считает файл повреждённым. Регрессия ловится по содержимому
+    ``xl/styles.xml``.
+    """
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    _write_aggregates(
+        ws["A1"], (("[нет ИП]", AGGREGATE_NO_PERF_COLOR),), _base_font()
+    )
+    _write_aggregates(
+        ws["A2"],
+        (
+            ("[нет ИП]", AGGREGATE_NO_PERF_COLOR),
+            ("[НЛД - Бш]", SYNTHETIC_STATUS_COLORS["НЛД"]),
+        ),
+        _base_font(),
+    )
+    path = tmp_path / "aggregates.xlsx"
+    wb.save(path)
+    wb.close()
+
+    with zipfile.ZipFile(path) as archive:
+        styles = archive.read("xl/styles.xml").decode()
+    fonts = re.search(r"<fonts.*?</fonts>", styles, re.DOTALL)
+    assert fonts is not None
+    assert "<RPrElt" not in fonts.group(0)
+    assert "<font" in fonts.group(0)

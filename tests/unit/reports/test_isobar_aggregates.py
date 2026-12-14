@@ -106,6 +106,18 @@ def test_aggregates_are_isolated_by_well() -> None:
     assert aggregates[3] == (("[НЛД - Вр]", RED),)
 
 
+def test_aggregates_are_isolated_by_field() -> None:
+    rows = [
+        _row(field="F1", cid="R1", has_open_perf=1),
+        _row(field="F1", cid="Бш", status="НЛД"),
+        _row(field="F2", cid="R1", has_open_perf=1),
+        _row(field="F2", cid="Вр", status="НЛД"),
+    ]
+    aggregates = _aggregates(rows)
+    assert aggregates[0] == (("[НЛД - Бш]", RED),)
+    assert aggregates[2] == (("[НЛД - Вр]", RED),)
+
+
 def test_old_wellbore_with_current_wellbore_has_no_aggregates() -> None:
     rows = [
         _row(well_name="W1B1", parent="W1", cid="R1", status="стар. ствол"),
@@ -125,6 +137,21 @@ def test_old_wellbore_without_current_wellbore() -> None:
         ),
         # Текущий ствол есть, но на другом объекте — не считается.
         _row(well_name="W1", parent="W1", cid="R2", status="раб."),
+    ]
+    assert _aggregates(rows)[0] == ((f"[{AGGREGATE_NO_CURRENT}]", GRAY),)
+
+
+def test_old_wellbore_without_current_wellbore_is_isolated_by_parent() -> None:
+    rows = [
+        _row(
+            well_name="W1B1",
+            parent="W1",
+            cid="R1",
+            status="стар. ствол",
+        ),
+        # Текущий ствол есть на том же объекте, но у другой родительской
+        # скважины — не считается текущим стволом для прежнего ствола.
+        _row(well_name="W2", parent="W2", cid="R1", status="раб."),
     ]
     assert _aggregates(rows)[0] == ((f"[{AGGREGATE_NO_CURRENT}]", GRAY),)
 

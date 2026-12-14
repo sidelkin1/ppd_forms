@@ -503,7 +503,19 @@ class OfmIsobarMock(OfmIsobarReporter):
                     None,
                     None,
                 ],
-                "p_bhp": [95.0, None, None, None, None, None, None, None, None, None, None],
+                "p_bhp": [
+                    95.0,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ],
             }
         )
 

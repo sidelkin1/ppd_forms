@@ -1052,10 +1052,7 @@ async def test_isobar_report(
     # составной агрегат через « + »
     assert ws["E9"].value == "W9"
     assert ws["G9"].value == "раб."
-    assert (
-        ws["R9"].value
-        == "[нет ИП] + [НЛД - Бш] + [открыт. перф. - Тур]"
-    )
+    assert ws["R9"].value == "[нет ИП] + [НЛД - Бш] + [открыт. перф. - Тур]"
 
     # W10B1: прежний ствол без текущего ствола на объекте
     assert ws["E10"].value == "W10B1"

@@ -189,7 +189,7 @@ def _fill_aggregates(df: pd.DataFrame) -> pd.DataFrame:
     synthetic = [
         status in _SYNTHETIC_STATUSES for status in df["status"].tolist()
     ]
-    synthetic_by_well: dict[tuple[Any, Any], set[tuple[str, Any]]] = {}
+    synthetic_by_well: dict[tuple[Any, Any], set[tuple[Any, Any]]] = {}
     current_keys: set[tuple[Any, Any, Any]] = set()
     for row, is_synthetic in zip(df.itertuples(index=False), synthetic):
         if not is_synthetic:

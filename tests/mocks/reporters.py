@@ -383,6 +383,7 @@ class OfmIsobarMock(OfmIsobarReporter):
                     "НЛД",
                     "открыт. перф.",
                 ],
+                "has_open_perf": [1, 1, 0, 1, 0, 1],
                 "p_init": [110.0, 120.0, 120.0, 130.0, 140.0, 150.0],
                 "p_bubble": [60.0, 70.0, 70.0, 80.0, 90.0, 100.0],
                 "p_tr": [101.0, 111.0, None, 121.0, None, None],

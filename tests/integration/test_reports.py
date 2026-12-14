@@ -1095,6 +1095,7 @@ async def test_isobar_previous_reservoir_mapping(
                 "cid": ["Тур"],
                 "type_": ["неф"],
                 "status": ["раб."],
+                "has_open_perf": [1],
                 "p_init": [150.0],
                 "p_bubble": [60.0],
             }

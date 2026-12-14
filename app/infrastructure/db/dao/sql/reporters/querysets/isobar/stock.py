@@ -51,6 +51,7 @@ _STOCK_COLUMNS = (
     "cid",
     "type_",
     "status",
+    "has_open_perf",
     "p_init",
     "p_bubble",
 )
@@ -179,6 +180,9 @@ def _select_wellbores() -> Subquery:
         func.max(combined.c.last_date)
         .over(partition_by=key)
         .label("last_date"),
+        func.max(case((combined.c.source == _OPEN_PERF, 1), else_=0))
+        .over(partition_by=key)
+        .label("has_open_perf"),
         func.row_number()
         .over(
             partition_by=key,
@@ -198,6 +202,7 @@ def _select_wellbores() -> Subquery:
             ranked.c.last_date,
             ranked.c.raw_reservoir_id,
             ranked.c.source,
+            ranked.c.has_open_perf,
         )
         .where(ranked.c.rn == 1)
         .subquery("wellbores")
@@ -216,7 +221,8 @@ def _select_stock() -> Select:
 
     Характер работы (``type_``) у НЛД и открытой перфорации берётся из
     состояния скважины на дату фонда — через ``coalesce(last_date,
-    stock_date)``, как и раньше для открытой перфорации.
+    stock_date)``, как и раньше для открытой перфорации. Признак
+    ``has_open_perf`` пробрасывается в итоговую выборку фонда.
     """
     wellbores = _select_wellbores()
     reservoir = func.udmurtneft_n.dg_des(wellbores.c.reservoir_id)
@@ -245,6 +251,7 @@ def _select_stock() -> Select:
                 (is_nld, literal(IsobarStatus.nld.value)),
                 else_=literal(IsobarStatus.open_perf.value),
             ).label("status"),
+            wellbores.c.has_open_perf.label("has_open_perf"),
             ResPty.initial_layer_pressure.label("p_init"),
             ResPty.bubble_point_pressure.label("p_bubble"),
         )
@@ -289,7 +296,8 @@ def select_stock() -> Select:
 
     В фонд входят текущие стволы объектов, все прежние («стар. ствол»),
     стволы с открытым НЛД-интервалом («НЛД») и стволы с открытой
-    перфорацией, которых в фонде нет («открыт. перф.»).
+    перфорацией, которых в фонде нет («открыт. перф.»). Для каждой
+    строки возвращается признак ``has_open_perf``.
     """
     stock = _select_stock().subquery("stock")
     stock_keys = select(

@@ -123,12 +123,12 @@
 - Verify: `app/infrastructure/db/dao/sql/reporters/querysets/isobar/nld_perfs.py`
 - Verify: `app/infrastructure/db/dao/sql/reporters/querysets/isobar/stock.py`
 
-- [ ] Собрать (или переиспользовать) Docker-образ из `worker.Dockerfile` и запустить внутри контейнера (`--env-file .env`, с монтированием рабочей директории) проверку в thick-режиме Oracle Instant Client через `app.infrastructure.db.models.ofm.setup()` и `OfmIsobarReporter`.
-- [ ] Проверить выполнение итогового `select_stock()` с актуальными `stock_date` и `on_date`: запрос выполняется без ошибок Oracle, возвращает колонку `has_open_perf` (`0`/`1`), дубли по `(field, well_name, cid)` не появились сверх ожидаемого.
-- [ ] Проверить `select_open_wellbores()`: подтвердить, что ГИС-объект из `well_log_result_sublayers` (`interpreter IN (1, 3)`) подтягивается, fallback на `layer_id` срабатывает при отсутствии `reservoir` по ГИС, а при наличии непустого ГИС-объекта лишней строки по `layer_id` не образуется; зафиксировать наличие реальных кейсов расхождения `resolved_reservoir != layer_id`.
-- [ ] Сверить выборку `select_nld_wellbores()` с контрольным SQL на основе запроса из `plan_overview.md` с сортировкой `KEEP (DENSE_RANK LAST ORDER BY WP2.CLOSE_DATE, WP2.COMP_DATE, WP2.REC_ID)` — расхождение по множеству `(uwi, layer_id)` должно быть 0.
-- [ ] Проверить `has_open_perf` на реальном фонде: для строк текущего фонда (`is_current & is_fund`) `has_open_perf == 1` в точности тогда, когда тройка `(uwi, reservoir_id, bs_uwi)` присутствует в `select_open_wellbores()`.
-- [ ] При выявлении любых расхождений или проблем с типами/производительностью в Oracle исправить запросы и повторно прогнать проверку в контейнере и `uv run pytest`.
+- [x] Собрать (или переиспользовать) Docker-образ из `worker.Dockerfile` и запустить внутри контейнера (`--env-file .env`, с монтированием рабочей директории) проверку в thick-режиме Oracle Instant Client через `app.infrastructure.db.models.ofm.setup()` и `OfmIsobarReporter`.
+- [x] Проверить выполнение итогового `select_stock()` с актуальными `stock_date` и `on_date`: запрос выполняется без ошибок Oracle, возвращает колонку `has_open_perf` (`0`/`1`), дубли по `(field, well_name, cid)` не появились сверх ожидаемого.
+- [x] Проверить `select_open_wellbores()`: подтвердить, что ГИС-объект из `well_log_result_sublayers` (`interpreter IN (1, 3)`) подтягивается, fallback на `layer_id` срабатывает при отсутствии `reservoir` по ГИС, а при наличии непустого ГИС-объекта лишней строки по `layer_id` не образуется; зафиксировать наличие реальных кейсов расхождения `resolved_reservoir != layer_id`.
+- [x] Сверить выборку `select_nld_wellbores()` с контрольным SQL на основе запроса из `plan_overview.md` с сортировкой `KEEP (DENSE_RANK LAST ORDER BY WP2.CLOSE_DATE, WP2.COMP_DATE, WP2.REC_ID)` — расхождение по множеству `(uwi, layer_id)` должно быть 0.
+- [x] Проверить `has_open_perf` на реальном фонде: для строк текущего фонда (`is_current & is_fund`) `has_open_perf == 1` в точности тогда, когда тройка `(uwi, reservoir_id, bs_uwi)` присутствует в `select_open_wellbores()`.
+- [x] При выявлении любых расхождений или проблем с типами/производительностью в Oracle исправить запросы и повторно прогнать проверку в контейнере и `uv run pytest`.
 
 ### Task 5: Verify acceptance criteria
 

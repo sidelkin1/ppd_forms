@@ -9,6 +9,7 @@ from typing import Any
 import openpyxl
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.styles import Font
+from openpyxl.worksheet.worksheet import Worksheet
 
 from app.core.services.reports.isobar.columns import (
     AGGREGATE_NO_PERF_COLOR,
@@ -25,9 +26,15 @@ def _base_font() -> Font:
     return Font(name="Calibri", sz=11, color="FF000000")
 
 
+def _active_sheet(workbook: openpyxl.Workbook) -> Worksheet:
+    sheet = workbook.active
+    assert isinstance(sheet, Worksheet)
+    return sheet
+
+
 def _cell() -> Any:
     wb = openpyxl.Workbook()
-    return wb.active["A1"]
+    return _active_sheet(wb)["A1"]
 
 
 def test_cell_text_rich_text_returns_plain_text() -> None:
@@ -92,7 +99,7 @@ def test_write_aggregates_multiple_parts_round_trip(
         ("[открыт. перф. - Тур]", SYNTHETIC_STATUS_COLORS["открыт. перф."]),
     )
     wb = openpyxl.Workbook()
-    ws = wb.active
+    ws = _active_sheet(wb)
     _write_aggregates(ws["A1"], parts, _base_font())
     path = tmp_path / "aggregates.xlsx"
     wb.save(path)
@@ -100,13 +107,13 @@ def test_write_aggregates_multiple_parts_round_trip(
 
     flat_wb = openpyxl.load_workbook(path)
     assert (
-        flat_wb.active["A1"].value
+        _active_sheet(flat_wb)["A1"].value
         == "[нет ИП] + [НЛД - Бш, Вр] + [открыт. перф. - Тур]"
     )
     flat_wb.close()
 
     rich_wb = openpyxl.load_workbook(path, rich_text=True)
-    value = rich_wb.active["A1"].value
+    value = _active_sheet(rich_wb)["A1"].value
     assert isinstance(value, CellRichText)
     blocks = list(value)
     assert all(isinstance(block, TextBlock) for block in blocks)
@@ -138,7 +145,7 @@ def test_write_aggregates_cell_font_serializes_as_font(
     ``xl/styles.xml``.
     """
     wb = openpyxl.Workbook()
-    ws = wb.active
+    ws = _active_sheet(wb)
     _write_aggregates(
         ws["A1"], (("[нет ИП]", AGGREGATE_NO_PERF_COLOR),), _base_font()
     )

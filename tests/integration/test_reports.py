@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 import structlog
 from openpyxl import load_workbook
+from openpyxl.cell.rich_text import CellRichText
 
 from app.common.config.models.paths import Paths
 from app.common.paths import PathProvider
@@ -942,8 +943,8 @@ async def test_isobar_report(
     assert book.exists()
     wb = load_workbook(book)
     ws = wb[ISOBAR_SHEET]
-    assert ws.max_row == 7
-    assert ws.auto_filter.ref == "A1:BB7"
+    assert ws.max_row == 12
+    assert ws.auto_filter.ref == "A1:BB12"
 
     # W1: старые значения в J-N, квартальный замер обновил O-Q и AC-AE
     assert ws["C2"].value == "F1"
@@ -986,6 +987,7 @@ async def test_isobar_report(
     # W2B1: квартальный замер привязался к стволу, работавшему на его дату
     assert ws["E4"].value == "W2B1"
     assert ws["G4"].value == "[стар. ствол]"
+    assert ws["R4"].value is None
     assert ws["H4"].value == "=IF(O4>0,O4,AN4)"
     assert ws["AF4"].value == '=IF(AND(J4>0,O4>0),O4-J4,"-")'
     assert ws["I4"].value is None
@@ -1020,6 +1022,7 @@ async def test_isobar_report(
     assert ws["G6"].value == "[НЛД]"
     assert ws["G6"].font.italic is True
     assert ws["G6"].font.color.rgb == "FFFF0000"
+    assert ws["R6"].value is None
     assert ws["I6"].value is None
     assert ws["J6"].value is None
     assert ws["O6"].value is None
@@ -1032,11 +1035,62 @@ async def test_isobar_report(
     assert ws["G7"].value == "[открыт. перф.]"
     assert ws["G7"].font.italic is True
     assert ws["G7"].font.color.rgb == "FF2E75B6"
+    assert ws["R7"].value is None
     assert ws["I7"].value is None
     assert ws["J7"].value is None
     assert ws["O7"].value is None
     assert ws["AH7"].value == pytest.approx(100.0)
+
+    # W8: текущий фонд без открытой перфорации — один агрегат «[нет ИП]»
+    assert ws["E8"].value == "W8"
+    assert ws["G8"].value == "раб."
+    assert ws["R8"].value == "[нет ИП]"
+    assert ws["R8"].font.italic is True
+    assert ws["R8"].font.color.rgb == "FF008000"
+
+    # W9: текущий фонд с НЛД и открытой перфорацией на других объектах —
+    # составной агрегат через « + »
+    assert ws["E9"].value == "W9"
+    assert ws["G9"].value == "раб."
+    assert ws["R9"].value == "[нет ИП] + [НЛД - Бш] + [открыт. перф. - Тур]"
+
+    # W10B1: прежний ствол без текущего ствола на объекте
+    assert ws["E10"].value == "W10B1"
+    assert ws["G10"].value == "[стар. ствол]"
+    assert ws["G10"].font.italic is True
+    assert ws["G10"].font.color.rgb == "FF808080"
+    assert ws["R10"].value == "[нет текущ. ствола]"
+    assert ws["R10"].font.italic is True
+    assert ws["R10"].font.color.rgb == "FF808080"
+
+    # W9 (R2/R3): строки НЛД и открытой перфорации — R пустая
+    assert ws["G11"].value == "[НЛД]"
+    assert ws["R11"].value is None
+    assert ws["G12"].value == "[открыт. перф.]"
+    assert ws["R12"].value is None
     wb.close()
+
+    # составной агрегат хранит цвет и курсив каждого фрагмента
+    rich_wb = load_workbook(book, rich_text=True)
+    rich_ws = rich_wb[ISOBAR_SHEET]
+    rich_value = rich_ws["R9"].value
+    assert isinstance(rich_value, CellRichText)
+    blocks = list(rich_value)
+    assert [block.text for block in blocks] == [
+        "[нет ИП]",
+        " + ",
+        "[НЛД - Бш]",
+        " + ",
+        "[открыт. перф. - Тур]",
+    ]
+    assert all(block.font.i is True for block in blocks)
+    assert [block.font.color.rgb for block in blocks[::2]] == [
+        "FF008000",
+        "FFFF0000",
+        "FF2E75B6",
+    ]
+    assert all(block.font.color.theme == 1 for block in blocks[1::2])
+    rich_wb.close()
 
     state_misses = result / "СВОДНЫЙ_ИЗОБАРЫ_01.10.2026_нет_данных_гдис.csv"
     assert state_misses.exists()
@@ -1095,6 +1149,7 @@ async def test_isobar_previous_reservoir_mapping(
                 "cid": ["Тур"],
                 "type_": ["неф"],
                 "status": ["раб."],
+                "has_open_perf": [1],
                 "p_init": [150.0],
                 "p_bubble": [60.0],
             }

@@ -5,7 +5,17 @@ from typing import Any
 
 import pandas as pd
 
-from .columns import LOST_COLUMNS
+from app.core.models.enums import IsobarStatus
+
+from .columns import (
+    AGGREGATE_NO_CURRENT,
+    AGGREGATE_NO_PERF,
+    AGGREGATE_NO_PERF_COLOR,
+    LOST_COLUMNS,
+    SYNTHETIC_STATUS_COLORS,
+)
+
+_SYNTHETIC_STATUSES = frozenset(status.value for status in IsobarStatus)
 
 
 def _natural_key(value: Any) -> tuple[Any, ...]:
@@ -107,6 +117,95 @@ def _fallback_frame(tests: pd.DataFrame) -> pd.DataFrame:
             "end_date": tests["end_date"],
         }
     ).reset_index(drop=True)
+
+
+def _has_open_perf(value: Any) -> bool:
+    """Признак открытой перфорации: пустые значения считаются «нет»."""
+    if value is None:
+        return False
+    try:
+        if bool(pd.isna(value)):
+            return False
+    except (TypeError, ValueError):
+        pass
+    return bool(value)
+
+
+def _other_object_cids(
+    entries: set[tuple[str, Any]], status: str, cid: Any
+) -> list[str]:
+    """cid других объектов ствола с заданным синтетическим статусом."""
+    return sorted(
+        {
+            str(item_cid)
+            for item_status, item_cid in entries
+            if item_status == status and item_cid != cid
+        },
+        key=_natural_key,
+    )
+
+
+def _row_aggregates(
+    row: Any,
+    is_synthetic: bool,
+    synthetic_by_well: dict[tuple[Any, Any], set[tuple[str, Any]]],
+    current_keys: set[tuple[Any, Any, Any]],
+) -> tuple[tuple[str, str], ...]:
+    """Агрегаты одной строки столбца R."""
+    parts: list[tuple[str, str]] = []
+    if row.status == IsobarStatus.old_wellbore.value:
+        if (row.field, row.parent, row.cid) not in current_keys:
+            parts.append(
+                (
+                    f"[{AGGREGATE_NO_CURRENT}]",
+                    SYNTHETIC_STATUS_COLORS[IsobarStatus.old_wellbore.value],
+                )
+            )
+    elif not is_synthetic:
+        if not _has_open_perf(row.has_open_perf):
+            parts.append((f"[{AGGREGATE_NO_PERF}]", AGGREGATE_NO_PERF_COLOR))
+        entries = synthetic_by_well.get((row.field, row.well_name), set())
+        for status in (IsobarStatus.nld.value, IsobarStatus.open_perf.value):
+            cids = _other_object_cids(entries, status, row.cid)
+            if cids:
+                parts.append(
+                    (
+                        f"[{status} - {', '.join(cids)}]",
+                        SYNTHETIC_STATUS_COLORS[status],
+                    )
+                )
+    return tuple(parts)
+
+
+def _fill_aggregates(df: pd.DataFrame) -> pd.DataFrame:
+    """R: агрегаты строки — кортеж пар (текст, ARGB-цвет).
+
+    Для текущего фонда: «[нет ИП]», если открытой перфорации нет;
+    «[НЛД - ...]» и «[открыт. перф. - ...]» — объекты других стволов
+    с тем же (месторождение, скважина). Для «стар. ствол»: «[нет
+    текущ. ствола]», если по (месторождение, родитель, объект) нет ни
+    одного ствола текущего фонда. У строк «НЛД» и «открыт. перф.» — ().
+    """
+    synthetic = [
+        status in _SYNTHETIC_STATUSES for status in df["status"].tolist()
+    ]
+    synthetic_by_well: dict[tuple[Any, Any], set[tuple[Any, Any]]] = {}
+    current_keys: set[tuple[Any, Any, Any]] = set()
+    for row, is_synthetic in zip(df.itertuples(index=False), synthetic):
+        if not is_synthetic:
+            current_keys.add((row.field, row.parent, row.cid))
+        if row.status in (
+            IsobarStatus.nld.value,
+            IsobarStatus.open_perf.value,
+        ):
+            key = (row.field, row.well_name)
+            synthetic_by_well.setdefault(key, set()).add((row.status, row.cid))
+
+    df["aggregates"] = [
+        _row_aggregates(row, is_synthetic, synthetic_by_well, current_keys)
+        for row, is_synthetic in zip(df.itertuples(index=False), synthetic)
+    ]
+    return df
 
 
 def to_date(series: pd.Series) -> pd.Series:
@@ -237,6 +336,7 @@ def prepare_dataframe(dfs: dict[str, pd.DataFrame]) -> pd.DataFrame:
         )
 
     df = _fill_current_measurements(df)
+    df = _fill_aggregates(df)
     df = df.sort_values(
         ["field", "reservoir", "well_name"],
         key=lambda series: series.map(_natural_key),

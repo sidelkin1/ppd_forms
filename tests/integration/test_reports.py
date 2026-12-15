@@ -244,7 +244,6 @@ def owc_resp_runner(
             data_dir / "analytics_template.xlsx",
             data_dir / "rn_vega_template.xlsx",
             data_dir / "well_test_template.xlsx",
-            data_dir / "well_test_arrow.png",
             task.field,
             task.reservoir,
             task.well,

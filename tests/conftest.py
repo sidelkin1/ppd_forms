@@ -59,12 +59,3 @@ def well_test_template(paths: Paths) -> Path:
     if not template.is_file():
         pytest.skip(f"нет шаблона {template}")
     return template
-
-
-@pytest.fixture(scope="session")
-def well_test_arrow(paths: Paths) -> Path:
-    """Указатель скважины для карты изобар из рабочего каталога data."""
-    arrow = paths.base_dir / "data" / "well_test_arrow.png"
-    if not arrow.is_file():
-        pytest.skip(f"нет изображения {arrow}")
-    return arrow

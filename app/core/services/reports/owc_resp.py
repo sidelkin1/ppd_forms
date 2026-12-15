@@ -550,7 +550,6 @@ async def owc_resp_report(
     analytics_template: Path,
     rn_vega_template: Path,
     well_test_template: Path,
-    well_test_arrow: Path,
     field: UneftFieldDB,
     reservoir: UneftReservoirDB,
     well: str,
@@ -592,7 +591,6 @@ async def owc_resp_report(
             generate_well_test_report(
                 path,
                 well_test_template,
-                well_test_arrow,
                 [result],
                 gtm_period,
                 gdis_period,

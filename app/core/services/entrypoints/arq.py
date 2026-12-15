@@ -476,7 +476,6 @@ async def create_well_test_report(
         await well_test_report(
             path_provider.dir_path(user_id, file_id),
             path_provider.data_dir / "well_test_template.xlsx",
-            path_provider.data_dir / "well_test_arrow.png",
             response.task.gtm_period,
             response.task.gdis_period,
             response.task.radius,
@@ -507,7 +506,6 @@ async def create_owc_resp_report(
             data_dir / "analytics_template.xlsx",
             data_dir / "rn_vega_template.xlsx",
             data_dir / "well_test_template.xlsx",
-            data_dir / "well_test_arrow.png",
             response.task.field,
             response.task.reservoir,
             response.task.well,

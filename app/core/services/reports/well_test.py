@@ -82,6 +82,7 @@ _REPORT_FOOTER_SHIFT = 18
 _REPORT_FOOTER_INDEX = 3
 
 _REPORT_ARROW_SHIFT = 7
+_REPORT_ARROW_INDEX = 4
 
 _REPORT_ROW_CELL_BORDER = Border(
     left=Side(border_style="thin", color="000066CC"),
@@ -413,7 +414,6 @@ def _process_drawings(
     tests: pd.DataFrame,
     pvt: pd.DataFrame,
     isobars: Image | None,
-    arrow: Path,
 ) -> None:
     _edit_chart(
         ws,
@@ -423,17 +423,20 @@ def _process_drawings(
         pvt["p_bubble"].iat[0] if not pvt.empty else 0,
     )
     _shift_drawings(ws, tests.shape[0])
+    arrow = ws._images[_REPORT_ARROW_INDEX]  # type: ignore[attr-defined]
+    cell = ws[_REPORT_CELL_TEST_NAME].offset(
+        _REPORT_ARROW_SHIFT + tests.shape[0] - 1
+    )
+    arrow.anchor = cell.coordinate
     if isobars is not None:
         resized_isobars = _resize_isobars(isobars)
         cell = ws[_REPORT_CELL_TEST_WELL].offset(
             _REPORT_ISOBARS_SHIFT + tests.shape[0] - 1
         )
         ws.add_image(resized_isobars, cell.coordinate)
-        image = Image(arrow)
-        cell = ws[_REPORT_CELL_TEST_NAME].offset(
-            _REPORT_ARROW_SHIFT + tests.shape[0] - 1
-        )
-        ws.add_image(image, cell.coordinate)
+        # Стрелка должна оставаться поверх карты изобар
+        ws._images.remove(arrow)  # type: ignore[attr-defined]
+        ws._images.append(arrow)  # type: ignore[attr-defined]
 
 
 def _fill_report_sheet(
@@ -442,7 +445,6 @@ def _fill_report_sheet(
     tests: pd.DataFrame,
     pvt: pd.DataFrame,
     gtms: pd.DataFrame,
-    arrow: Path,
 ) -> None:
     reservoirs = [result["reservoir"] for result in results]
     sheets = _copy_sheets(wb, reservoirs)
@@ -473,7 +475,7 @@ def _fill_report_sheet(
         ws[_REPORT_CELL_PURPOSE].value = result["purpose"]
         test_group = _concat_gtms(test_group, gtm_group)
         _fill_test_history(ws, test_group)
-        _process_drawings(ws, test_group, pvt_group, result["isobars"], arrow)
+        _process_drawings(ws, test_group, pvt_group, result["isobars"])
 
 
 def _process_data(
@@ -481,7 +483,6 @@ def _process_data(
     dfs: dict[str, pd.DataFrame],
     path: Path,
     template: Path,
-    arrow: Path,
 ) -> None:
     result = path / template.name
     tests = _concat_tests(dfs["tests"], results, dfs["perfs"])
@@ -489,7 +490,7 @@ def _process_data(
     try:
         wb = openpyxl.load_workbook(template, rich_text=True)
         _fill_data_sheet(wb, dfs["gtms"], tests, neighb_tests)
-        _fill_report_sheet(wb, results, tests, dfs["pvt"], dfs["gtms"], arrow)
+        _fill_report_sheet(wb, results, tests, dfs["pvt"], dfs["gtms"])
         save_workbook(wb, result)
     finally:
         wb.close()
@@ -498,7 +499,6 @@ def _process_data(
 async def generate_well_test_report(
     path: Path,
     template: Path,
-    arrow: Path,
     results: list[WellTestResult],
     gtm_period: int,
     gdis_period: int,
@@ -518,13 +518,12 @@ async def generate_well_test_report(
         gdis_period=gdis_period,
         radius=radius,
     )
-    await pool.run(_process_data, results, dfs, path, template, arrow)
+    await pool.run(_process_data, results, dfs, path, template)
 
 
 async def well_test_report(
     path: Path,
     template: Path,
-    arrow: Path,
     gtm_period: int,
     gdis_period: int,
     radius: float,
@@ -535,7 +534,6 @@ async def well_test_report(
     await generate_well_test_report(
         path,
         template,
-        arrow,
         results,
         gtm_period,
         gdis_period,

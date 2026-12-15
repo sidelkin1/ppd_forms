@@ -162,16 +162,13 @@ def test_to_well_test_result_nan_pressure_becomes_none(
 def test_to_well_test_result_fills_well_test_template(
     tmp_path: Path,
     well_test_template: Path,
-    well_test_arrow: Path,
 ) -> None:
     """Замер из ``owc_resp`` совместим с ``_process_data`` на шаблоне.
 
     История ГДИС пустая — на листах только текущий замер.
     """
     result = _result(WellTest.static_level)
-    _process_data(
-        [result], _dfs(), tmp_path, well_test_template, well_test_arrow
-    )
+    _process_data([result], _dfs(), tmp_path, well_test_template)
 
     wb = openpyxl.load_workbook(tmp_path / well_test_template.name)
     ws = wb["отчет"]
@@ -195,13 +192,10 @@ def test_to_well_test_result_fills_well_test_template(
 def test_to_well_test_result_without_resp_owc_fills_template(
     tmp_path: Path,
     well_test_template: Path,
-    well_test_arrow: Path,
 ) -> None:
     """Без давления в ГВК строка замера всё равно попадает в шаблон."""
     result = _result(WellTest.complex, owc_pressure=float("nan"))
-    _process_data(
-        [result], _dfs(), tmp_path, well_test_template, well_test_arrow
-    )
+    _process_data([result], _dfs(), tmp_path, well_test_template)
 
     wb = openpyxl.load_workbook(tmp_path / well_test_template.name)
     ws = wb["отчет"]

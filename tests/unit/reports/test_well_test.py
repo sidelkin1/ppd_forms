@@ -1,13 +1,16 @@
 """Ствол текущего и предыдущих ГДИС и заполнение Excel-отчёта."""
 
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 from typing import Any, cast
 
 import openpyxl
 import pandas as pd
 import pytest
+from openpyxl.drawing.image import Image
 from openpyxl.worksheet.worksheet import Worksheet
+from PIL import Image as PILImage
 
 from app.core.models.dto import WellTestResult
 from app.core.services.reports.well_test import (
@@ -244,12 +247,33 @@ def _run_report(
     dfs: dict[str, pd.DataFrame],
     results: list[WellTestResult],
     template: Path,
-    arrow: Path,
 ) -> tuple[openpyxl.Workbook, pd.DataFrame]:
     history = dfs["tests"]
-    _process_data(results, dfs, tmp_path, template, arrow)
+    _process_data(results, dfs, tmp_path, template)
     wb = openpyxl.load_workbook(tmp_path / template.name)
     return wb, history
+
+
+def _isobars_image() -> Image:
+    stream = BytesIO()
+    PILImage.new("RGB", (10, 10), "blue").save(stream, format="PNG")
+    stream.seek(0)
+    return Image(stream)
+
+
+def _image_positions(ws: Worksheet) -> list[tuple[int, int]]:
+    return [
+        (image.anchor._from.col, image.anchor._from.row)
+        for image in ws._images  # type: ignore[attr-defined]
+    ]
+
+
+def _find_image(ws: Worksheet, col: int, row: int) -> Any:
+    return next(
+        image
+        for image in ws._images  # type: ignore[attr-defined]
+        if (image.anchor._from.col, image.anchor._from.row) == (col, row)
+    )
 
 
 def _assert_column_m_blank(ws: Worksheet, rows: range) -> None:
@@ -584,7 +608,6 @@ async def test_read_all_skips_perfs_for_empty_history() -> None:
 def test_process_data_writes_branches_and_filters_report_sheet(
     tmp_path: Path,
     well_test_template: Path,
-    well_test_arrow: Path,
 ) -> None:
     history = _history(
         _history_row(end_date=date(2024, 3, 1)),
@@ -605,7 +628,6 @@ def test_process_data_writes_branches_and_filters_report_sheet(
         dfs,
         [_current_result(branch="303B2")],
         well_test_template,
-        well_test_arrow,
     )
 
     # «Лист1»: все ГДИС со стволом в столбце B
@@ -649,11 +671,16 @@ def test_process_data_writes_branches_and_filters_report_sheet(
     assert plot.xVal.numRef.f == "'отчет'!$D$10:$D$55"
     assert plot.yVal.numRef.f == "'отчет'!$M$10:$M$55"
 
+    # стрелка из шаблона сдвинута на число строк истории (3),
+    # карты изобар в этом сценарии нет
+    positions = _image_positions(ws)
+    assert (2, 17) in positions  # C18
+    assert (1, 13) not in positions  # B14
+
 
 def test_process_data_without_perforations_uses_base_well(
     tmp_path: Path,
     well_test_template: Path,
-    well_test_arrow: Path,
 ) -> None:
     history = _history(
         _history_row(end_date=date(2024, 3, 1)),
@@ -666,7 +693,6 @@ def test_process_data_without_perforations_uses_base_well(
         dfs,
         [_current_result(branch="303")],
         well_test_template,
-        well_test_arrow,
     )
 
     # «Лист1»: базовая скважина, история с суффиксом пласта
@@ -697,12 +723,76 @@ def test_process_data_without_perforations_uses_base_well(
     assert ws["M13"].value == 100.0
     _assert_column_m_blank(ws, range(12, 13))
 
+    # число строк истории здесь 4: стрелка уехала ещё на строку вниз
+    positions = _image_positions(ws)
+    assert (2, 18) in positions  # C19
+    assert (1, 14) not in positions  # B15
+
+
+def test_process_data_places_arrow_above_isobars(
+    tmp_path: Path,
+    well_test_template: Path,
+) -> None:
+    dfs = _report_dfs(_history(_history_row()), _perfs(), _gtms())
+    result = cast(
+        WellTestResult,
+        {**_current_result(branch="303"), "isobars": _isobars_image()},
+    )
+
+    wb, _ = _run_report(tmp_path, dfs, [result], well_test_template)
+
+    ws = wb["отчет"]
+    # история 1 строка + текущий замер: карта B13, стрелка C17
+    map_position = (1, 12)
+    arrow_position = (2, 16)
+    positions = _image_positions(ws)
+    assert map_position in positions
+    assert arrow_position in positions
+    assert positions.index(map_position) < positions.index(arrow_position)
+
+    map_image = _find_image(ws, *map_position)
+    assert (map_image.width, map_image.height) == (344, 286)
+    arrow_image = _find_image(ws, *arrow_position)
+    assert (arrow_image.width, arrow_image.height) == (49, 43)
+
+
+def test_process_data_adds_arrow_to_each_reservoir_sheet(
+    tmp_path: Path,
+    well_test_template: Path,
+) -> None:
+    results = [
+        cast(
+            WellTestResult,
+            {**_current_result(branch="303"), "reservoir": "Вз"},
+        ),
+        cast(
+            WellTestResult,
+            {**_current_result(branch="303"), "reservoir": "Тур"},
+        ),
+    ]
+    dfs = _report_dfs(_history(), _perfs(), _gtms())
+    dfs["pvt"] = pd.DataFrame(
+        {
+            "reservoir": ["Вз", "Тур"],
+            "p_init": [150.0, 160.0],
+            "p_bubble": [100.0, 90.0],
+        }
+    )
+
+    wb, _ = _run_report(tmp_path, dfs, results, well_test_template)
+
+    assert set(wb.sheetnames) == {"Лист1", "отчет (Вз)", "отчет (Тур)"}
+    for sheet in ("отчет (Вз)", "отчет (Тур)"):
+        ws = wb[sheet]
+        positions = _image_positions(ws)
+        assert (2, 15) in positions  # C16: только текущий замер
+        assert (1, 11) not in positions  # B12: карты нет
+
 
 @pytest.mark.asyncio
 async def test_generate_well_test_report_fills_template_without_archive(
     tmp_path: Path,
     well_test_template: Path,
-    well_test_arrow: Path,
 ) -> None:
     """Генерация заполняет шаблон, но не упаковывает его в архив."""
     history = _history(_history_row())
@@ -714,7 +804,6 @@ async def test_generate_well_test_report_fills_template_without_archive(
         await generate_well_test_report(
             tmp_path,
             well_test_template,
-            well_test_arrow,
             results,
             12,
             5,
@@ -736,5 +825,7 @@ async def test_generate_well_test_report_fills_template_without_archive(
     assert report.is_file()
     ws = openpyxl.load_workbook(report)["отчет"]
     assert ws["B3"].value == "Результаты КВД 303 Котовское\n01.08.2026"
+    # история 1 строка + текущий замер: стрелка на C17
+    assert (2, 16) in _image_positions(ws)
     # архивация остается за вызывающей стороной
     assert not Path(f"{tmp_path}.zip").exists()

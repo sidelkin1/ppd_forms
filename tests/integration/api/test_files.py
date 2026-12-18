@@ -1,3 +1,5 @@
+from urllib.parse import quote
+
 import pytest
 from fastapi import UploadFile, status
 from httpx import AsyncClient
@@ -37,6 +39,24 @@ async def test_download_report(client: AsyncClient, paths: Paths):
     resp = await client.get("/reports/test/csv")
     assert resp.is_success
     assert resp.content == b"test\r\n"
+
+
+@pytest.mark.asyncio(scope="session")
+async def test_download_report_with_dots_in_file_id(
+    client: AsyncClient, paths: Paths
+):
+    """Отчёт скачивается, если в имени есть точки."""
+    results_dir = paths.file_dir / "test_user" / "results"
+    results_dir.mkdir(parents=True, exist_ok=True)
+    file_id = "Им. А.А. Зеленина_Тур_1_2026_12_18T06_30_43_864ecaa4"
+    with open(paths.data_dir / "test.csv", "rb") as source:
+        await save_upload_file(
+            UploadFile(source, filename=f"{file_id}.zip"), results_dir
+        )
+    resp = await client.get(f"/reports/{quote(file_id)}/zip")
+    assert resp.is_success
+    assert resp.content == b"test\r\n"
+    (results_dir / f"{file_id}.zip").unlink(missing_ok=True)
 
 
 @pytest.mark.asyncio(scope="session")

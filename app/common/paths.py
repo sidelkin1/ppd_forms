@@ -26,7 +26,7 @@ class PathProvider:
         return directory
 
     def file_path(self, user_id: str, file_id: str, ext: str = "csv") -> Path:
-        return (self.result_dir(user_id) / file_id).with_suffix(f".{ext}")
+        return self.result_dir(user_id) / f"{file_id}.{ext}"
 
     def dir_path(self, user_id: str, file_id: str) -> Path:
         directory = self.result_dir(user_id) / file_id

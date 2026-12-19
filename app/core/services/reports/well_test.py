@@ -4,7 +4,7 @@ from datetime import date
 from io import BytesIO
 from pathlib import Path
 from shutil import make_archive
-from typing import Any, NamedTuple, cast
+from typing import Any, NamedTuple, Self, cast
 
 import openpyxl
 import pandas as pd
@@ -120,6 +120,50 @@ _REPORT_TABLE_ROW_CELLS_GTM = (
 )
 
 _HISTORY_TEMP_COLUMNS = ("_row", "_date")
+
+
+@dataclass(frozen=True, slots=True)
+class WellTestSettings:
+    gtm_period: int
+    gdis_period: int
+    radius: float
+
+    @classmethod
+    def from_defaults(cls, defaults: WellTestDefaults) -> Self:
+        return cls(
+            gtm_period=defaults.gtm_period,
+            gdis_period=defaults.gdis_period,
+            radius=defaults.radius,
+        )
+
+    @classmethod
+    def from_task(cls, task: TaskWellTest) -> Self:
+        return cls(
+            gtm_period=task.gtm_period,
+            gdis_period=task.gdis_period,
+            radius=task.radius,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class WellTestDeps:
+    template: Path
+    dao: WellTestHistoryReporter
+    pool: ProcessPoolManager
+
+
+@dataclass(frozen=True, slots=True)
+class WellTestReportDeps:
+    template: Path
+    dao: WellTestReporter
+    pool: ProcessPoolManager
+
+    def as_history_deps(self) -> WellTestDeps:
+        return WellTestDeps(
+            template=self.template,
+            dao=self.dao,
+            pool=self.pool,
+        )
 
 
 class _ReportTableRow(NamedTuple):
@@ -498,50 +542,6 @@ def _process_data(
     finally:
         if wb is not None:
             wb.close()
-
-
-@dataclass(frozen=True, slots=True)
-class WellTestSettings:
-    gtm_period: int
-    gdis_period: int
-    radius: float
-
-    @classmethod
-    def from_defaults(cls, defaults: WellTestDefaults) -> "WellTestSettings":
-        return cls(
-            gtm_period=defaults.gtm_period,
-            gdis_period=defaults.gdis_period,
-            radius=defaults.radius,
-        )
-
-    @classmethod
-    def from_task(cls, task: TaskWellTest) -> "WellTestSettings":
-        return cls(
-            gtm_period=task.gtm_period,
-            gdis_period=task.gdis_period,
-            radius=task.radius,
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class WellTestDeps:
-    template: Path
-    dao: WellTestHistoryReporter
-    pool: ProcessPoolManager
-
-
-@dataclass(frozen=True, slots=True)
-class WellTestReportDeps:
-    template: Path
-    dao: WellTestReporter
-    pool: ProcessPoolManager
-
-    def as_history_deps(self) -> WellTestDeps:
-        return WellTestDeps(
-            template=self.template,
-            dao=self.dao,
-            pool=self.pool,
-        )
 
 
 async def generate_well_test_report(

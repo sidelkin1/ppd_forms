@@ -10,6 +10,13 @@ from app.core.utils.save_dataframe import save_to_excel
 from app.infrastructure.db.dao.sql.reporters import WellProfileReporter
 
 
+@dataclass(frozen=True, slots=True)
+class ProfileDeps:
+    dao: WellProfileReporter
+    pool: ProcessPoolManager
+    delimiter: str
+
+
 def _group_diff_absorb(df: pd.DataFrame) -> pd.DataFrame:
     columns = df.columns.difference(["diff_absorp", "remarks"], sort=False)
     df["diff_absorp"] /= df.groupby(level=0)["diff_absorp"].transform(len)
@@ -57,13 +64,6 @@ def _process_data(df: pd.DataFrame, delimiter: str) -> pd.DataFrame:
     ] = 0
     df = _calc_layer_rates(df)
     return df
-
-
-@dataclass(frozen=True, slots=True)
-class ProfileDeps:
-    dao: WellProfileReporter
-    pool: ProcessPoolManager
-    delimiter: str
 
 
 async def profile_report(

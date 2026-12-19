@@ -17,17 +17,17 @@ from .workbook import process_workbook
 logger = logging.getLogger(__name__)
 
 
-def _log_diagnostics(result: dict[str, Any]) -> None:
-    """Пишет предупреждения, которые вернул воркер."""
-    for message in result["diagnostics"]:
-        logger.warning(message)
-
-
 @dataclass(frozen=True, slots=True)
 class IsobarDeps:
     template: Path
     dao: IsobarReporter
     pool: ProcessPoolManager
+
+
+def _log_diagnostics(result: dict[str, Any]) -> None:
+    """Пишет предупреждения, которые вернул воркер."""
+    for message in result["diagnostics"]:
+        logger.warning(message)
 
 
 async def isobar_report(

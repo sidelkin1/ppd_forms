@@ -17,6 +17,15 @@ from app.infrastructure.db.dao.complex.reporters import MmbReporter
 from app.infrastructure.files.config.models.csv import CsvSettings
 
 
+@dataclass(frozen=True, slots=True)
+class MmbDeps:
+    dao: MmbReporter
+    pool: ProcessPoolManager
+    delimiter: str
+    csv_config: CsvSettings
+    mmb_config: MmbSettings
+
+
 def _get_zero_time(df: pd.DataFrame) -> date:
     return df["Date"].min() - relativedelta(months=1)
 
@@ -454,15 +463,6 @@ async def _param_task(
         csv_config.encoding,
         csv_config.delimiter,
     )
-
-
-@dataclass(frozen=True, slots=True)
-class MmbDeps:
-    dao: MmbReporter
-    pool: ProcessPoolManager
-    delimiter: str
-    csv_config: CsvSettings
-    mmb_config: MmbSettings
 
 
 async def mmb_report(task: TaskMmb, path: Path, deps: MmbDeps) -> None:

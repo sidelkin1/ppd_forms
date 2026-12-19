@@ -2,14 +2,22 @@ from pathlib import Path
 
 import pytest
 
-from app.core.models.enums import ExcelTableName, InitTable, UtilsTableName
+from app.core.models.enums import (
+    ExcelTableName,
+    InitTable,
+    LossMode,
+    OfmTableName,
+    UtilsTableName,
+)
 from app.infrastructure.db.dao.complex import initializers, loaders
+from app.infrastructure.provider import DbProvider
 from app.infrastructure.wiring import (
     LoaderFactory,
     OfmUnavailableError,
     ReporterFactory,
     SourceFactory,
 )
+from tests.mocks.factories import SourceFactoryMock
 
 
 @pytest.mark.parametrize(
@@ -35,6 +43,51 @@ def test_reporter_factory_raises_without_ofm_pool(
 
     with pytest.raises(OfmUnavailableError, match="OFM"):
         getattr(factory, method)(*args)
+
+
+@pytest.mark.parametrize(
+    ("method", "args"),
+    [
+        ("profile", ()),
+        ("inj_loss", (LossMode.first_rate,)),
+        ("inj_loss", (LossMode.max_rate,)),
+        ("oil_loss", (LossMode.first_rate,)),
+        ("oil_loss", (LossMode.max_rate,)),
+        ("matrix", (Path("uploads"), None)),
+        ("local_isobar", ()),
+        ("local_well_test", ()),
+    ],
+)
+def test_reporter_factory_raises_without_local_pool(
+    method: str, args: tuple
+) -> None:
+    factory = ReporterFactory(local_pool=None, ofm_pool=None)
+
+    with pytest.raises(RuntimeError, match="Локальная БД"):
+        getattr(factory, method)(*args)
+
+
+def test_db_provider_ofm_session_raises_without_pool() -> None:
+    provider = DbProvider()
+
+    with (
+        pytest.raises(OfmUnavailableError, match="OFM"),
+        provider.ofm_session(),
+    ):
+        pass
+
+
+@pytest.mark.asyncio
+async def test_db_provider_async_sessions_raise_without_pools() -> None:
+    provider = DbProvider()
+
+    with pytest.raises(RuntimeError, match="Локальная БД"):
+        async with provider.local_session():
+            pass
+
+    with pytest.raises(RuntimeError, match="Redis"):
+        async with provider.redis():
+            pass
 
 
 @pytest.mark.parametrize(
@@ -72,6 +125,23 @@ def test_loader_factory_replace_returns_expected_class(
     factory = LoaderFactory(session=None, sources=SourceFactory())  # type: ignore[arg-type]
 
     loader = factory.replace(table, Path("replace.csv"))
+
+    assert isinstance(loader, expected_cls)
+
+
+@pytest.mark.parametrize(
+    ("table", "expected_cls"),
+    [
+        (OfmTableName.report, loaders.MonthlyReportLoader),
+        (OfmTableName.profile, loaders.WellProfileLoader),
+    ],
+)
+def test_loader_factory_ofm_returns_expected_class(
+    table: OfmTableName, expected_cls: type
+) -> None:
+    factory = LoaderFactory(session=None, sources=SourceFactoryMock())  # type: ignore[arg-type]
+
+    loader = factory.ofm(table, ofm_session=None)  # type: ignore[arg-type]
 
     assert isinstance(loader, expected_cls)
 

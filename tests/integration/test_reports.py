@@ -16,6 +16,7 @@ from openpyxl.cell.rich_text import CellRichText
 from app.common.config.models.paths import Paths
 from app.common.paths import PathProvider
 from app.core.config.main import get_well_test_defaults
+from app.core.config.models.app import AppSettings
 from app.core.models.dto import (
     JobStamp,
     OwcRespResponse,
@@ -34,6 +35,16 @@ from app.core.services.entrypoints.handlers.reports import (
     create_owc_resp_report,
 )
 from app.core.services.reports import (
+    InjLossDeps,
+    IsobarDeps,
+    MatrixDeps,
+    OilLossDeps,
+    OppPerYearDeps,
+    OwcRespDeps,
+    OwcRespTemplates,
+    ProfileDeps,
+    WellTestDeps,
+    WellTestSettings,
     fnv_report,
     inj_loss_report,
     isobar_report,
@@ -44,25 +55,13 @@ from app.core.services.reports import (
     profile_report,
 )
 from app.core.services.reports import owc_resp as owc_resp_module
-from app.core.services.reports.inj_loss import InjLossDeps
 from app.core.services.reports.isobar.columns import SHEET as ISOBAR_SHEET
-from app.core.services.reports.isobar.main import IsobarDeps
 from app.core.services.reports.isobar.preparation import prepare_dataframe
-from app.core.services.reports.matrix import MatrixDeps
-from app.core.services.reports.oil_loss import OilLossDeps
-from app.core.services.reports.opp_per_year import OppPerYearDeps
 from app.core.services.reports.owc_resp import (
     _NO_DATA,
     _NO_DATA_COLOR,
     _RN_VEGA_ON_DATE,
     _RN_VEGA_PRESSURE_CELL,
-    OwcRespDeps,
-    OwcRespTemplates,
-)
-from app.core.services.reports.profile import ProfileDeps
-from app.core.services.reports.well_test import (
-    WellTestDeps,
-    WellTestSettings,
 )
 from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.db.dao.complex.reporters import (
@@ -71,6 +70,9 @@ from app.infrastructure.db.dao.complex.reporters import (
 from app.infrastructure.db.dao.sql.reporters.querysets import (
     isobar as isobar_querysets,
 )
+from app.infrastructure.files.config.models.csv import CsvSettings
+from app.infrastructure.provider import DbProvider
+from app.infrastructure.wiring import SourceFactory
 from tests.fixtures.task_fixtures import (  # noqa
     TaskOwcResp,
     task_owc_resp_complex,
@@ -183,6 +185,7 @@ class _BrokenHistoryFactory(ReporterFactoryMock):
 @pytest.fixture
 def owc_resp_job_factory(
     pool: Any,
+    app_config: AppSettings,
     process_pool: ProcessPoolManager,
     paths: Paths,
     tmp_path: Path,
@@ -216,12 +219,12 @@ def owc_resp_job_factory(
         set_context(
             ctx,
             WorkerContext(
-                app_config=None,  # type: ignore[arg-type]
-                csv_config=None,  # type: ignore[arg-type]
+                app_config=app_config,
+                csv_config=CsvSettings(),
                 paths=provider,
                 pool=process_pool,
-                provider=None,  # type: ignore[arg-type]
-                sources=None,  # type: ignore[arg-type]
+                provider=DbProvider(local_pool=pool),
+                sources=SourceFactory(),
                 reporters=work_reporters,
             ),
         )
@@ -274,50 +277,40 @@ def owc_resp_runner(
 
 
 @pytest.mark.parametrize(
-    "dao,service,expected_report,resulted_report",
+    ("report", "mode", "expected_report", "resulted_report"),
     [
+        (ReportName.profile, None, "profile_report.xlsx", "profile.xlsx"),
         (
-            "well_profile_reporter",
-            profile_report,
-            "profile_report.xlsx",
-            "profile.xlsx",
-        ),
-        (
-            "first_rate_inj_loss_reporter",
-            inj_loss_report,
+            ReportName.inj_loss,
+            LossMode.first_rate,
             "first_rate_inj_loss_report.xlsx",
             "inj_loss.xlsx",
         ),
         (
-            "max_rate_inj_loss_reporter",
-            inj_loss_report,
+            ReportName.inj_loss,
+            LossMode.max_rate,
             "max_rate_inj_loss_report.xlsx",
             "inj_loss.xlsx",
         ),
         (
-            "first_rate_oil_loss_reporter",
-            oil_loss_report,
+            ReportName.oil_loss,
+            LossMode.first_rate,
             "first_rate_oil_loss_report.xlsx",
             "oil_loss.xlsx",
         ),
         (
-            "max_rate_oil_loss_reporter",
-            oil_loss_report,
+            ReportName.oil_loss,
+            LossMode.max_rate,
             "max_rate_oil_loss_report.xlsx",
             "oil_loss.xlsx",
         ),
         (
-            "opp_per_year_reporter",
-            opp_per_year_report,
+            ReportName.opp_per_year,
+            None,
             "opp_per_year_report.xlsx",
             "opp_per_year.xlsx",
         ),
-        (
-            "matrix_reporter",
-            matrix_report,
-            "matrix_report.xlsx",
-            "matrix.xlsx",
-        ),
+        (ReportName.matrix, None, "matrix_report.xlsx", "matrix.xlsx"),
     ],
 )
 @pytest.mark.asyncio(scope="session")
@@ -325,92 +318,89 @@ async def test_reports(
     reporters: ReporterFactoryMock,
     process_pool: ProcessPoolManager,
     tmp_path: Path,
-    dao: str,
-    service: Callable[..., Awaitable],
+    report: ReportName,
+    mode: LossMode | None,
     expected_report: str,
     resulted_report: str,
     result_dir: Path,
 ):
     date_from = date(2000, 1, 1)
     date_to = date(2001, 1, 1)
-    if dao == "matrix_reporter":
-        dao_: Any = reporters.matrix(tmp_path, None)
-        task: Any = TaskMatrix(
-            name=ReportName.matrix,
-            date_from=date_from,
-            date_to=date_to,
-            base_period=1,
-            pred_period=12,
-            excludes=[],
-            on_date=date_to,
-            wells=None,
-        )
-        await service(
-            task,
-            tmp_path,
-            MatrixDeps(dao=dao_, pool=process_pool, delimiter=","),
-        )
-    elif dao == "opp_per_year_reporter":
-        dao_ = reporters.opp_per_year()
-        task = TaskOppPerYear(
-            name=ReportName.opp_per_year,
-            date_from=date_from,
-            date_to=date_to,
-        )
-        await service(
-            task, tmp_path, OppPerYearDeps(dao=dao_, pool=process_pool)
-        )
-    elif dao in (
-        "first_rate_oil_loss_reporter",
-        "max_rate_oil_loss_reporter",
-    ):
-        mode = (
-            LossMode.first_rate
-            if dao.startswith("first_")
-            else LossMode.max_rate
-        )
-        dao_ = reporters.oil_loss(mode)
-        task = TaskOilLoss(
-            name=ReportName.oil_loss,
-            mode=mode,
-            date_from=date_from,
-            date_to=date_to,
-        )
-        await service(task, tmp_path, OilLossDeps(dao=dao_, pool=process_pool))
-    elif dao in (
-        "first_rate_inj_loss_reporter",
-        "max_rate_inj_loss_reporter",
-    ):
-        mode = (
-            LossMode.first_rate
-            if dao.startswith("first_")
-            else LossMode.max_rate
-        )
-        dao_ = reporters.inj_loss(mode)
-        task = TaskInjLoss(
-            name=ReportName.inj_loss,
-            mode=mode,
-            date_from=date_from,
-            date_to=date_to,
-            neighbs_from_ns_ppd=True,
-        )
-        await service(
-            task,
-            tmp_path,
-            InjLossDeps(dao=dao_, pool=process_pool, delimiter=","),
-        )
-    else:
-        dao_ = reporters.profile()
-        task = TaskProfile(
-            name=ReportName.profile,
-            date_from=date_from,
-            date_to=date_to,
-        )
-        await service(
-            task,
-            tmp_path,
-            ProfileDeps(dao=dao_, pool=process_pool, delimiter=","),
-        )
+    match report:
+        case ReportName.matrix:
+            await matrix_report(
+                TaskMatrix(
+                    name=ReportName.matrix,
+                    date_from=date_from,
+                    date_to=date_to,
+                    base_period=1,
+                    pred_period=12,
+                    excludes=[],
+                    on_date=date_to,
+                    wells=None,
+                ),
+                tmp_path,
+                MatrixDeps(
+                    dao=reporters.matrix(tmp_path, None),
+                    pool=process_pool,
+                    delimiter=",",
+                ),
+            )
+        case ReportName.opp_per_year:
+            await opp_per_year_report(
+                TaskOppPerYear(
+                    name=ReportName.opp_per_year,
+                    date_from=date_from,
+                    date_to=date_to,
+                ),
+                tmp_path,
+                OppPerYearDeps(
+                    dao=reporters.opp_per_year(), pool=process_pool
+                ),
+            )
+        case ReportName.oil_loss:
+            assert mode is not None
+            await oil_loss_report(
+                TaskOilLoss(
+                    name=ReportName.oil_loss,
+                    mode=mode,
+                    date_from=date_from,
+                    date_to=date_to,
+                ),
+                tmp_path,
+                OilLossDeps(dao=reporters.oil_loss(mode), pool=process_pool),
+            )
+        case ReportName.inj_loss:
+            assert mode is not None
+            await inj_loss_report(
+                TaskInjLoss(
+                    name=ReportName.inj_loss,
+                    mode=mode,
+                    date_from=date_from,
+                    date_to=date_to,
+                    neighbs_from_ns_ppd=True,
+                ),
+                tmp_path,
+                InjLossDeps(
+                    dao=reporters.inj_loss(mode),
+                    pool=process_pool,
+                    delimiter=",",
+                ),
+            )
+        case ReportName.profile:
+            await profile_report(
+                TaskProfile(
+                    name=ReportName.profile,
+                    date_from=date_from,
+                    date_to=date_to,
+                ),
+                tmp_path,
+                ProfileDeps(
+                    dao=reporters.profile(),
+                    pool=process_pool,
+                    delimiter=",",
+                ),
+            )
     df_expected = pd.read_excel(result_dir / expected_report)
     df_actual = pd.read_excel(tmp_path / resulted_report)
     pd.testing.assert_frame_equal(df_actual, df_expected, atol=1e-4)

@@ -44,12 +44,10 @@ class WorkerContext:
 
     def result_dir(self, job: JobStamp) -> Path:
         user_id = _require_value(job.user_id, "user_id")
-        file_id = _require_value(job.file_id, "file_id")
-        return self.paths.dir_path(user_id, file_id)
+        return self.paths.dir_path(user_id, job.file_id)
 
     def upload(self, job: JobStamp, file: str) -> Path:
-        user_id = _require_value(job.user_id, "user_id")
-        return self.paths.upload_dir(user_id) / file
+        return self.upload_dir(job) / file
 
     def upload_dir(self, job: JobStamp) -> Path:
         user_id = _require_value(job.user_id, "user_id")

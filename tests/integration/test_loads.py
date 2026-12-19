@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,7 @@ async def test_loads(
     session: AsyncSession,
     loaders: LoaderFactory,
     table: ExcelTableName | OfmTableName,
-    dao_cls: type[local.MainTableDAO[Any, Any]],
+    dao_cls: Callable[[AsyncSession], local.MainTableDAO[Any, Any]],
     init_count: int,
 ):
     try:

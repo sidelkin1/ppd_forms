@@ -14,6 +14,12 @@ from app.infrastructure.db.dao.sql.reporters.oil_loss import (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class OilLossDeps:
+    dao: FirstRateOilLossReporter | MaxRateOilLossReporter
+    pool: ProcessPoolManager
+
+
 def _calc_loss(df: pd.DataFrame) -> pd.DataFrame:
     df["start_oilcut"] = df["start_oil_rate"] / df["start_liq_rate"]
     df["end_oilcut"] = df["end_oil_rate"] / df["end_liq_rate"]
@@ -41,12 +47,6 @@ def _process_data(df: pd.DataFrame, date_to: date) -> pd.DataFrame:
     df[cols] = df[cols].fillna(0)
     df = _calc_loss(df)
     return df
-
-
-@dataclass(frozen=True, slots=True)
-class OilLossDeps:
-    dao: FirstRateOilLossReporter | MaxRateOilLossReporter
-    pool: ProcessPoolManager
 
 
 async def oil_loss_report(

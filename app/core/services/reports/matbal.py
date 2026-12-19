@@ -63,6 +63,13 @@ _FORMULA_CALC_INJ_RATE = Translator(
 )
 
 
+@dataclass(frozen=True, slots=True)
+class MatbalDeps:
+    template: Path
+    dao: MatbalReporter
+    pool: ProcessPoolManager
+
+
 class _DataFrameRow(NamedTuple):
     date: date
     Qoil: float
@@ -216,13 +223,6 @@ def _process_data(
     _fill_template(df, path, template, init_resp, oil_fvf)
     _save_measurements(df, path)
     return df
-
-
-@dataclass(frozen=True, slots=True)
-class MatbalDeps:
-    template: Path
-    dao: MatbalReporter
-    pool: ProcessPoolManager
 
 
 async def matbal_report(

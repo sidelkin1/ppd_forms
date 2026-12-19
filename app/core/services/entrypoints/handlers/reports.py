@@ -20,6 +20,20 @@ from app.core.models.enums import LossMode
 from app.core.services.entrypoints.context import get_context
 from app.core.services.entrypoints.registry import WorkRegistry
 from app.core.services.reports import (
+    InjLossDeps,
+    IsobarDeps,
+    MatbalDeps,
+    MatrixDeps,
+    MmbDeps,
+    OilLossDeps,
+    OppPerYearDeps,
+    OwcRespDeps,
+    OwcRespTemplates,
+    ProfileDeps,
+    ProlongDeps,
+    WellTestDeps,
+    WellTestReportDeps,
+    WellTestSettings,
     compensation_report,
     fnv_report,
     inj_loss_report,
@@ -34,21 +48,6 @@ from app.core.services.reports import (
     prolong_report,
     well_test_report,
 )
-from app.core.services.reports.inj_loss import InjLossDeps
-from app.core.services.reports.isobar.main import IsobarDeps
-from app.core.services.reports.matbal import MatbalDeps
-from app.core.services.reports.matrix import MatrixDeps
-from app.core.services.reports.mmb import MmbDeps
-from app.core.services.reports.oil_loss import OilLossDeps
-from app.core.services.reports.opp_per_year import OppPerYearDeps
-from app.core.services.reports.owc_resp import OwcRespDeps, OwcRespTemplates
-from app.core.services.reports.profile import ProfileDeps
-from app.core.services.reports.prolong import ProlongDeps
-from app.core.services.reports.well_test import (
-    WellTestDeps,
-    WellTestReportDeps,
-    WellTestSettings,
-)
 from app.core.utils.concurrency_limit import concurrency_limit
 
 _INJ_LOSS_ROUTES = tuple(f"report:inj_loss:{mode.value}" for mode in LossMode)
@@ -59,55 +58,43 @@ async def create_profile_report(
     response: ProfileResponse, ctx: dict[str, Any]
 ) -> None:
     wc = get_context(ctx)
-    await profile_report(
-        response.task,
-        wc.result_dir(response.job),
-        ProfileDeps(
-            dao=wc.reporters.profile(),
-            pool=wc.pool,
-            delimiter=wc.app_config.delimiter,
-        ),
+    deps = ProfileDeps(
+        dao=wc.reporters.profile(),
+        pool=wc.pool,
+        delimiter=wc.app_config.delimiter,
     )
+    await profile_report(response.task, wc.result_dir(response.job), deps)
 
 
 async def create_inj_loss_report(
     response: InjLossResponse, ctx: dict[str, Any]
 ) -> None:
     wc = get_context(ctx)
-    await inj_loss_report(
-        response.task,
-        wc.result_dir(response.job),
-        InjLossDeps(
-            dao=wc.reporters.inj_loss(response.task.mode),
-            pool=wc.pool,
-            delimiter=wc.app_config.delimiter,
-        ),
+    deps = InjLossDeps(
+        dao=wc.reporters.inj_loss(response.task.mode),
+        pool=wc.pool,
+        delimiter=wc.app_config.delimiter,
     )
+    await inj_loss_report(response.task, wc.result_dir(response.job), deps)
 
 
 async def create_oil_loss_report(
     response: OilLossResponse, ctx: dict[str, Any]
 ) -> None:
     wc = get_context(ctx)
-    await oil_loss_report(
-        response.task,
-        wc.result_dir(response.job),
-        OilLossDeps(
-            dao=wc.reporters.oil_loss(response.task.mode),
-            pool=wc.pool,
-        ),
+    deps = OilLossDeps(
+        dao=wc.reporters.oil_loss(response.task.mode),
+        pool=wc.pool,
     )
+    await oil_loss_report(response.task, wc.result_dir(response.job), deps)
 
 
 async def create_opp_per_year_report(
     response: OppPerYearResponse, ctx: dict[str, Any]
 ) -> None:
     wc = get_context(ctx)
-    await opp_per_year_report(
-        response.task,
-        wc.result_dir(response.job),
-        OppPerYearDeps(dao=wc.reporters.opp_per_year(), pool=wc.pool),
-    )
+    deps = OppPerYearDeps(dao=wc.reporters.opp_per_year(), pool=wc.pool)
+    await opp_per_year_report(response.task, wc.result_dir(response.job), deps)
 
 
 async def create_matrix_report(
@@ -115,15 +102,12 @@ async def create_matrix_report(
 ) -> None:
     wc = get_context(ctx)
     upload_dir = wc.upload_dir(response.job)
-    await matrix_report(
-        response.task,
-        wc.result_dir(response.job),
-        MatrixDeps(
-            dao=wc.reporters.matrix(upload_dir, response.task.wells),
-            pool=wc.pool,
-            delimiter=wc.app_config.delimiter,
-        ),
+    deps = MatrixDeps(
+        dao=wc.reporters.matrix(upload_dir, response.task.wells),
+        pool=wc.pool,
+        delimiter=wc.app_config.delimiter,
     )
+    await matrix_report(response.task, wc.result_dir(response.job), deps)
 
 
 async def create_isobar_report(
@@ -133,43 +117,34 @@ async def create_isobar_report(
     template = wc.upload(response.job, response.task.file)
     if not template.exists():
         raise FileNotFoundError(f"Файл {response.task.file} не найден")
-    await isobar_report(
-        response.task,
-        wc.result_dir(response.job),
-        IsobarDeps(
-            template=template,
-            dao=wc.reporters.isobar(template),
-            pool=wc.pool,
-        ),
+    deps = IsobarDeps(
+        template=template,
+        dao=wc.reporters.isobar(template),
+        pool=wc.pool,
     )
+    await isobar_report(response.task, wc.result_dir(response.job), deps)
 
 
 async def create_fnv_report(
     response: FnvResponse, ctx: dict[str, Any]
 ) -> None:
     wc = get_context(ctx)
+    dao = wc.reporters.fnv()
     limit = concurrency_limit("fnv", wc.app_config.fnv_concurrency)
     async with limit:
-        await fnv_report(
-            response.task,
-            wc.result_dir(response.job),
-            wc.reporters.fnv(),
-        )
+        await fnv_report(response.task, wc.result_dir(response.job), dao)
 
 
 async def create_matbal_report(
     response: MatbalResponse, ctx: dict[str, Any]
 ) -> None:
     wc = get_context(ctx)
-    await matbal_report(
-        response.task,
-        wc.result_dir(response.job),
-        MatbalDeps(
-            template=wc.data_dir / "matbal_template.xlsm",
-            dao=wc.reporters.matbal(),
-            pool=wc.pool,
-        ),
+    deps = MatbalDeps(
+        template=wc.data_dir / "matbal_template.xlsm",
+        dao=wc.reporters.matbal(),
+        pool=wc.pool,
     )
+    await matbal_report(response.task, wc.result_dir(response.job), deps)
 
 
 async def create_prolong_report(
@@ -177,18 +152,15 @@ async def create_prolong_report(
 ) -> None:
     wc = get_context(ctx)
     upload_dir = wc.upload_dir(response.job)
-    await prolong_report(
-        response.task,
-        wc.result_dir(response.job),
-        ProlongDeps(
-            expected=wc.sources.prolong_expected(
-                upload_dir / response.task.expected
-            ),
-            actual=upload_dir / response.task.actual,
-            pool=wc.pool,
-            csv_config=wc.csv_config,
+    deps = ProlongDeps(
+        expected=wc.sources.prolong_expected(
+            upload_dir / response.task.expected
         ),
+        actual=upload_dir / response.task.actual,
+        pool=wc.pool,
+        csv_config=wc.csv_config,
     )
+    await prolong_report(response.task, wc.result_dir(response.job), deps)
 
 
 async def create_mmb_report(
@@ -196,28 +168,22 @@ async def create_mmb_report(
 ) -> None:
     wc = get_context(ctx)
     path = wc.upload(response.job, response.task.file)
-    await mmb_report(
-        response.task,
-        wc.result_dir(response.job),
-        MmbDeps(
-            dao=wc.reporters.mmb(path),
-            pool=wc.pool,
-            delimiter=wc.app_config.delimiter,
-            csv_config=wc.csv_config,
-            mmb_config=get_mmb_settings(),
-        ),
+    deps = MmbDeps(
+        dao=wc.reporters.mmb(path),
+        pool=wc.pool,
+        delimiter=wc.app_config.delimiter,
+        csv_config=wc.csv_config,
+        mmb_config=get_mmb_settings(),
     )
+    await mmb_report(response.task, wc.result_dir(response.job), deps)
 
 
 async def create_compensation_report(
     response: CompensationResponse, ctx: dict[str, Any]
 ) -> None:
     wc = get_context(ctx)
-    await compensation_report(
-        response.task,
-        wc.result_dir(response.job),
-        wc.reporters.compensation(),
-    )
+    dao = wc.reporters.compensation()
+    await compensation_report(response.task, wc.result_dir(response.job), dao)
 
 
 async def create_well_test_report(
@@ -225,15 +191,12 @@ async def create_well_test_report(
 ) -> None:
     wc = get_context(ctx)
     path = wc.upload(response.job, response.task.file)
-    await well_test_report(
-        response.task,
-        wc.result_dir(response.job),
-        WellTestReportDeps(
-            template=wc.data_dir / "well_test_template.xlsx",
-            dao=wc.reporters.well_test(path, wc.app_config.delimiter),
-            pool=wc.pool,
-        ),
+    deps = WellTestReportDeps(
+        template=wc.data_dir / "well_test_template.xlsx",
+        dao=wc.reporters.well_test(path, wc.app_config.delimiter),
+        pool=wc.pool,
     )
+    await well_test_report(response.task, wc.result_dir(response.job), deps)
 
 
 async def create_owc_resp_report(
@@ -246,27 +209,24 @@ async def create_owc_resp_report(
     """
     wc = get_context(ctx)
     data_dir = wc.data_dir
-    await owc_resp_report(
-        response.task,
-        wc.result_dir(response.job),
-        OwcRespDeps(
-            templates=OwcRespTemplates(
-                calculator=data_dir / "owc_resp_template.xlsx",
-                analytics=data_dir / "analytics_template.xlsx",
-                rn_vega=data_dir / "rn_vega_template.xlsx",
-            ),
-            dao=wc.reporters.owc_resp(),
-            well_test=WellTestDeps(
-                template=data_dir / "well_test_template.xlsx",
-                dao=wc.reporters.well_test_history(),
-                pool=wc.pool,
-            ),
-            well_test_settings=WellTestSettings.from_defaults(
-                get_well_test_defaults()
-            ),
+    deps = OwcRespDeps(
+        templates=OwcRespTemplates(
+            calculator=data_dir / "owc_resp_template.xlsx",
+            analytics=data_dir / "analytics_template.xlsx",
+            rn_vega=data_dir / "rn_vega_template.xlsx",
+        ),
+        dao=wc.reporters.owc_resp(),
+        well_test=WellTestDeps(
+            template=data_dir / "well_test_template.xlsx",
+            dao=wc.reporters.well_test_history(),
             pool=wc.pool,
         ),
+        well_test_settings=WellTestSettings.from_defaults(
+            get_well_test_defaults()
+        ),
+        pool=wc.pool,
     )
+    await owc_resp_report(response.task, wc.result_dir(response.job), deps)
 
 
 def register(registry: WorkRegistry) -> None:

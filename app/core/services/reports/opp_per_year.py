@@ -10,6 +10,12 @@ from app.core.utils.save_dataframe import save_to_excel
 from app.infrastructure.db.dao.sql.reporters import OppPerYearReporter
 
 
+@dataclass(frozen=True, slots=True)
+class OppPerYearDeps:
+    dao: OppPerYearReporter
+    pool: ProcessPoolManager
+
+
 def _get_per_well(df: pd.DataFrame) -> pd.DataFrame:
     per_well = df.drop_duplicates().copy()
     per_well["rec_date"] = per_well["rec_date"].dt.date
@@ -36,12 +42,6 @@ def _process_data(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     per_well = _get_per_well(df)
     per_year = _get_per_year(df)
     return per_well, per_year
-
-
-@dataclass(frozen=True, slots=True)
-class OppPerYearDeps:
-    dao: OppPerYearReporter
-    pool: ProcessPoolManager
 
 
 async def opp_per_year_report(

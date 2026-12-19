@@ -14,6 +14,13 @@ from app.core.utils.save_dataframe import save_to_excel
 from app.infrastructure.db.dao.complex.reporters import MatrixReporter
 
 
+@dataclass(frozen=True, slots=True)
+class MatrixDeps:
+    dao: MatrixReporter
+    pool: ProcessPoolManager
+    delimiter: str
+
+
 def _get_mer_bounds(
     date_from: date,
     date_to: date,
@@ -355,13 +362,6 @@ def _process_data(
     df = _join_pivot(df)
     df = _find_effect_end(df)
     return df
-
-
-@dataclass(frozen=True, slots=True)
-class MatrixDeps:
-    dao: MatrixReporter
-    pool: ProcessPoolManager
-    delimiter: str
 
 
 async def matrix_report(

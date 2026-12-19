@@ -20,7 +20,7 @@ from app.infrastructure.files.dao.reporters import (
 
 
 class OppPerYearMock(OppPerYearReporter):
-    def __init__(self, pool: sessionmaker[Session]) -> None:
+    def __init__(self, pool: sessionmaker[Session] | None = None) -> None:
         pass
 
     async def read_one(
@@ -157,7 +157,7 @@ class FnvMock(FnvReporter):
         },
     }
 
-    def __init__(self, pool: sessionmaker[Session]) -> None:
+    def __init__(self, pool: sessionmaker[Session] | None = None) -> None:
         pass
 
     async def cumwat(self, field_id: int) -> pd.DataFrame:
@@ -182,7 +182,7 @@ class FnvMock(FnvReporter):
 class OwcRespMock(OwcRespReporter):
     def __init__(
         self,
-        pool: sessionmaker[Session],
+        pool: sessionmaker[Session] | None = None,
         empty_depths: bool = False,
         empty_rates: bool = False,
         empty_water_compressibility: bool = False,

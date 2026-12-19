@@ -1,3 +1,5 @@
+import pytest
+
 from app.core.models.enums import (
     ExcelTableName,
     LoadMode,
@@ -8,6 +10,7 @@ from app.core.models.enums import (
     UtilsTableName,
 )
 from app.core.services.entrypoints.handlers import registry
+from app.core.services.entrypoints.registry import WorkRegistry
 
 _EXPECTED_ROUTES = frozenset(
     {
@@ -78,7 +81,7 @@ def test_registry_covers_all_valid_enum_routes() -> None:
         for mode in LoadMode
     }
     uneft = {f"uneft:{asset.value}" for asset in UneftAssets}
-    reports = set()
+    reports: set[str] = set()
     for name in ReportName:
         if name in (ReportName.inj_loss, ReportName.oil_loss):
             reports.update(
@@ -89,3 +92,18 @@ def test_registry_covers_all_valid_enum_routes() -> None:
 
     expected = excel | database | utils | uneft | reports
     assert frozenset(registry.keys()) == expected
+
+
+def test_registry_rejects_duplicate_routes() -> None:
+    reg = WorkRegistry()
+
+    async def handler(response, ctx) -> None:
+        return None
+
+    reg.add("report:profile")(handler)
+
+    with pytest.raises(ValueError, match="report:profile"):
+        reg.add("report:profile")(handler)
+
+    with pytest.raises(ValueError, match="report:profile"):
+        reg.add_many(("report:fnv", "report:profile"))(handler)

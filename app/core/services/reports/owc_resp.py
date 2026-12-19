@@ -129,6 +129,22 @@ _NO_DATA_COLOR = "FFFF0000"
 _WELL_TEST_COMPLEX = "Сложное"
 
 
+@dataclass(frozen=True, slots=True)
+class OwcRespTemplates:
+    calculator: Path
+    analytics: Path
+    rn_vega: Path
+
+
+@dataclass(frozen=True, slots=True)
+class OwcRespDeps:
+    templates: OwcRespTemplates
+    dao: OwcRespReporter
+    well_test: WellTestDeps
+    well_test_settings: WellTestSettings
+    pool: ProcessPoolManager
+
+
 def _write_no_data(cell: Cell) -> None:
     """Отметить отсутствующее в OFM значение.
 
@@ -544,22 +560,6 @@ async def generate_owc_resp_files(
             tg.create_task(
                 pool.run(_process_rn_vega, dfs, path, rn_vega_template)
             )
-
-
-@dataclass(frozen=True, slots=True)
-class OwcRespTemplates:
-    calculator: Path
-    analytics: Path
-    rn_vega: Path
-
-
-@dataclass(frozen=True, slots=True)
-class OwcRespDeps:
-    templates: OwcRespTemplates
-    dao: OwcRespReporter
-    well_test: WellTestDeps
-    well_test_settings: WellTestSettings
-    pool: ProcessPoolManager
 
 
 async def owc_resp_report(

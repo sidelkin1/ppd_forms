@@ -45,7 +45,7 @@ class SourceFactoryMock(SourceFactory):
     ) -> AbstractBaseDAO[Any]:
         match table:
             case ExcelTableName.ns_ppd:
-                return NewStrategyInjMock(file, ",")
+                return NewStrategyInjMock(file, delimiter)
             case ExcelTableName.ns_oil:
                 return NewStrategyOilMock(file)
             case ExcelTableName.inj_db:
@@ -92,15 +92,15 @@ class ReporterFactoryMock(ReporterFactory):
         self._owc_resp_flags = owc_resp_flags or OwcRespFlags()
 
     def opp_per_year(self) -> db_reporters.OppPerYearReporter:
-        return OppPerYearMock(self._ofm_pool)  # type: ignore[arg-type]
+        return OppPerYearMock(self._ofm_pool)
 
     def fnv(self) -> db_reporters.FnvReporter:
-        return FnvMock(self._ofm_pool)  # type: ignore[arg-type]
+        return FnvMock(self._ofm_pool)
 
     def owc_resp(self) -> db_reporters.OwcRespReporter:
         f = self._owc_resp_flags
         return OwcRespMock(
-            self._ofm_pool,  # type: ignore[arg-type]
+            self._ofm_pool,
             empty_depths=f.empty_depths,
             empty_rates=f.empty_rates,
             empty_water_compressibility=f.empty_water_compressibility,
@@ -113,4 +113,4 @@ class ReporterFactoryMock(ReporterFactory):
         return OfmWellTestMock(self._ofm_pool)
 
     def ofm_isobar(self) -> db_reporters.OfmIsobarReporter:
-        return OfmIsobarMock(self._ofm_pool)  # type: ignore[arg-type]
+        return OfmIsobarMock(self._ofm_pool)

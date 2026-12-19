@@ -40,6 +40,14 @@ class ProlongError:
     error: Exception
 
 
+@dataclass(frozen=True, slots=True)
+class ProlongDeps:
+    expected: ProlongExpectedDAO
+    actual: Path
+    pool: ProcessPoolManager
+    csv_config: CsvSettings
+
+
 _interpolation_mapper: dict[Interpolation, _PPolyBase] = {
     Interpolation.akima: partial(
         scipy.interpolate.Akima1DInterpolator, method="makima"
@@ -218,14 +226,6 @@ async def _handle_failures(
                 gtm.method,
                 exc_info=gtm.error,
             )
-
-
-@dataclass(frozen=True, slots=True)
-class ProlongDeps:
-    expected: ProlongExpectedDAO
-    actual: Path
-    pool: ProcessPoolManager
-    csv_config: CsvSettings
 
 
 async def prolong_report(

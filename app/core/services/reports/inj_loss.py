@@ -14,6 +14,13 @@ from app.infrastructure.db.dao.sql.reporters import (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class InjLossDeps:
+    dao: FirstRateInjLossReporter | MaxRateInjLossReporter
+    pool: ProcessPoolManager
+    delimiter: str
+
+
 def _prepare_ns_ppd(df: pd.DataFrame, delimiter: str) -> pd.DataFrame:
     df["reservoir_neighbs"] = df["reservoir_neighbs"].fillna(df["reservoir"])
     df["reservoir"] = df["reservoir_neighbs"].str.split(delimiter)
@@ -230,13 +237,6 @@ def _process_data(
     df = _calc_loss(df)
     df = _join_pivot(df)
     return df
-
-
-@dataclass(frozen=True, slots=True)
-class InjLossDeps:
-    dao: FirstRateInjLossReporter | MaxRateInjLossReporter
-    pool: ProcessPoolManager
-    delimiter: str
 
 
 async def inj_loss_report(

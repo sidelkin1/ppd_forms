@@ -12,8 +12,8 @@ Follow these 6 steps to add a new report. Replace `<report>` with the lowercase 
 | Step | Layer Group | What you build |
 |------|-------------|----------------|
 | 1. API contract | Enum → Schema → DTO → Response → Endpoint | Typed request/response, validation, route registration |
-| 2. Data | Queryset → Reporter → Holder | SQL queries + DAO wired into the service locator |
-| 3. Service + Entrypoint | Service → ARQ Registry | Business logic + background worker dispatch |
+| 2. Data | Queryset → Reporter → ReporterFactory | SQL queries + DAO wired into `ReporterFactory` |
+| 3. Service + Entrypoint | Service (`Deps` + report) → Handlers Registry | Business logic + background worker dispatch |
 | 4. Frontend | YAML → Jinja2 → JS | HTML form for parameter input |
 | 5. Refinement | Iterate as needed | Additional params, templates, enums |
 | 6. Quality | Tests + mocks + fixtures | Integration tests with mock DAOs |
@@ -67,7 +67,7 @@ class TaskXxx(
     date_to: date
 ```
 
-Key contract: `route_fields=["task_id", "name"]` → `route_url = "report:xxx"` → matches `@registry.add("report:xxx")` in Step 3.
+Key contract: `route_fields=["task_id", "name"]` → `route_url = "report:xxx"` → matches `registry.add("report:xxx")(create_xxx_report)` in Step 3.
 
 > `TaskId` does **not** need a new value — all reports reuse `task_id=TaskId.report`.
 >
@@ -238,21 +238,20 @@ class XxxReporter(LocalBaseDAO):
   from .xxx import XxxReporter
   ```
 
-- **`app/infrastructure/holder.py`** — add `@property`. Choose the pool based on data source:
+- **`app/infrastructure/wiring/reporters.py`** — add a typed factory method on `ReporterFactory`. Choose the pool helper based on data source:
   ```python
   # For OFM (Oracle) reporters:
-  @property
-  def xxx_reporter(self) -> db_reporters.XxxReporter:
-      return db_reporters.XxxReporter(self.kwargs["ofm_pool"])
-
+  def xxx(self) -> db_reporters.XxxReporter:
+      return db_reporters.XxxReporter(self._ofm())
 
   # For local (PostgreSQL) reporters:
-  @property
-  def xxx_reporter(self) -> db_reporters.XxxReporter:
-      return db_reporters.XxxReporter(self.kwargs["local_pool"])
+  def xxx(self) -> db_reporters.XxxReporter:
+      return db_reporters.XxxReporter(self._local())
   ```
 
-    > Some reporters compose multiple DAOs (e.g. `mmb_reporter` combines `db_mmb_reporter` + `file_mmb_reporter`). Study existing properties in `holder.py` for complex patterns.
+    > `self._ofm()` raises `OfmUnavailableError("OFM недоступен")` when Oracle is unavailable; `self._local()` raises `RuntimeError` if local pool is missing.
+    >
+    > For composite reporters (e.g. `isobar`, `well_test`, `mmb`, `matrix`), compose helper methods on `ReporterFactory`. In mixed OFM + local methods, resolve the OFM dependency first so missing OFM raises `OfmUnavailableError` consistently.
 
 ---
 
@@ -264,31 +263,36 @@ Goal: business logic and ARQ worker registration.
 
 #### `app/core/services/reports/<report>.py`
 
-Async function with business logic:
+Define a frozen `XxxDeps` dataclass at the top of the module (after constants/exceptions, before private functions, per `AGENTS.md`) and an async `xxx_report(task, path, deps)` function:
 
 ```python
+from dataclasses import dataclass
 from pathlib import Path
 from shutil import make_archive
 
+from app.core.models.dto import TaskXxx
 from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.db.dao.sql.reporters import XxxReporter
 
 
-async def xxx_report(
-    path: Path,
-    field_id: int,
-    reservoir_id: int,
-    well: str,
-    dao: XxxReporter,
-    pool: ProcessPoolManager,
-) -> None:
-    dfs = await dao.read_all(
-        field_id=field_id, reservoir_id=reservoir_id, well=well
+@dataclass(frozen=True, slots=True)
+class XxxDeps:
+    dao: XxxReporter
+    pool: ProcessPoolManager
+
+
+async def xxx_report(task: TaskXxx, path: Path, deps: XxxDeps) -> None:
+    dfs = await deps.dao.read_all(
+        field_id=task.field.id,
+        reservoir_id=task.reservoir.id,
+        well=task.well,
     )
     dfs["props"].to_excel(path / "xxx.xlsx")
     make_archive(str(path), "zip", root_dir=path)
 ```
 
+> If a report has only one dependency (just `dao`, no `pool` or templates), omit the `Deps` dataclass and use `async def xxx_report(task: TaskXxx, path: Path, dao: XxxReporter) -> None:` (see `fnv.py`, `compensation.py`).
+>
 > For single-file reports you may return the file directly without `make_archive`.
 
 For Excel with a template:
@@ -304,10 +308,14 @@ def _fill_calculator(ws, props):
 
 
 def _process_calculator(dfs, path, template):
-    wb = openpyxl.load_workbook(template)
-    _fill_calculator(wb["Sheet1"], dfs["props"])
-    save_workbook(wb, path / template.name)
-    wb.close()
+    wb = None
+    try:
+        wb = openpyxl.load_workbook(template)
+        _fill_calculator(wb["Sheet1"], dfs["props"])
+        save_workbook(wb, path / template.name)
+    finally:
+        if wb is not None:
+            wb.close()
 ```
 
 For parallel template writing:
@@ -316,60 +324,54 @@ For parallel template writing:
 import asyncio
 
 async with asyncio.TaskGroup() as tg:
-    tg.create_task(pool.run(_process_calculator, dfs, path, template1))
-    tg.create_task(pool.run(_process_analytics, dfs, path, template2))
+    tg.create_task(deps.pool.run(_process_calculator, dfs, path, template1))
+    tg.create_task(deps.pool.run(_process_analytics, dfs, path, template2))
 make_archive(str(path), "zip", root_dir=path)
 ```
 
 ### Edit
 
-- **`app/core/services/reports/__init__.py`** — add import:
+- **`app/core/services/reports/__init__.py`** — export both `XxxDeps` and `xxx_report` (and add them to `__all__`):
   ```python
-  from .xxx import xxx_report
+  from .xxx import XxxDeps, xxx_report
   ```
 
-- **`app/core/services/entrypoints/arq.py`** — register handler.
-  Add imports (`XxxResponse` goes into the existing `from app.core.models.dto import (...)` block):
+- **`app/core/services/entrypoints/handlers/reports.py`** — add handler and register it in `register()`.
+  Add imports (`XxxResponse` into `app.core.models.dto`, `XxxDeps` and `xxx_report` into `app.core.services.reports`):
   ```python
   from app.core.models.dto import XxxResponse
-  from app.core.services.reports import xxx_report
+  from app.core.services.reports import XxxDeps, xxx_report
   ```
 
   Add handler:
   ```python
-  @registry.add("report:xxx")
   async def create_xxx_report(
       response: XxxResponse, ctx: dict[str, Any]
   ) -> None:
-      path_provider: PathProvider = ctx["path_provider"]
-      user_id = cast(str, response.job.user_id)
-      file_id = cast(str, response.job.file_id)
-      async with ctx["ofm_dao"]() as holder:
-          holder = cast(HolderDAO, holder)
-          await xxx_report(
-              path_provider.dir_path(user_id, file_id),
-              response.task.field.id,
-              response.task.reservoir.id,
-              response.task.well,
-              holder.xxx_reporter,
-              ctx["pool"],
-          )
+      wc = get_context(ctx)
+      deps = XxxDeps(dao=wc.reporters.xxx(), pool=wc.pool)
+      await xxx_report(response.task, wc.result_dir(response.job), deps)
   ```
 
-  If Excel templates are needed:
+  Register the route in `register(registry: WorkRegistry)` at the bottom of `handlers/reports.py`:
   ```python
-  await xxx_report(
-      ...
-      path_provider.data_dir / "xxx_template.xlsx",
-      ...
+  registry.add("report:xxx")(create_xxx_report)
+  ```
+  (Use `registry.add_many(...)` for reports parameterized by a mode enum like `LossMode`.)
+
+  If Excel templates or uploaded files are needed:
+  ```python
+  deps = XxxDeps(
+      template=wc.data_dir / "xxx_template.xlsx",
+      dao=wc.reporters.xxx(),
+      pool=wc.pool,
   )
+  await xxx_report(response.task, wc.result_dir(response.job), deps)
   ```
 
-> **DAO context**: pick the right context manager from `ctx` based on data sources:
-> - `ctx["local_dao"]()` — PostgreSQL-only reports (e.g. `profile`, `inj_loss`, `matrix`)
-> - `ctx["ofm_dao"]()` — Oracle-only reports (e.g. `opp_per_year`, `fnv`, `matbal`)
-> - `ctx["ofm_local_dao"]()` — mixed reports (e.g. `well_test`, `owc_resp`)
-> - `ctx["ofm_redis_dao"]()`, `ctx["local_dao"]()`, etc. — for other combinations
+> **Important ordering**: Always construct `deps` (calling `wc.reporters.xxx()` and checking uploaded files) **before** calling `wc.result_dir(response.job)`. Otherwise an `OfmUnavailableError` or `FileNotFoundError` leaves an empty result directory on disk.
+>
+> **No idle DB sessions**: `wc.reporters` creates reporters directly from SQLAlchemy pools without opening sessions upfront — do not open `wc.provider.local_session()` / `ofm_session()` in report handlers.
 
 ---
 
@@ -561,7 +563,7 @@ Iterative step. Common patterns:
 
 1. Place `.xlsx` template in `data_dir`
 2. Service — fill function `_fill_xxx(ws, df)` + call `_process_xxx`
-3. Entrypoint — pass `path_provider.data_dir / "template.xlsx"` to service
+3. Entrypoint — pass `wc.data_dir / "template.xlsx"` via `XxxDeps`
 4. If >1 sheet — use `asyncio.TaskGroup` for parallel save
 
 ### Adding a new enum
@@ -589,7 +591,7 @@ from app.infrastructure.db.dao.sql.reporters import XxxReporter
 
 
 class XxxMock(XxxReporter):
-    def __init__(self, pool: sessionmaker[Session]) -> None:
+    def __init__(self, pool: sessionmaker[Session] | None = None) -> None:
         pass
 
     async def read_all(self, **params) -> dict[str, pd.DataFrame]:
@@ -602,14 +604,13 @@ class XxxMock(XxxReporter):
         }
 ```
 
-#### `tests/mocks/holder.py` — mock HolderDAO
+#### `tests/mocks/factories.py` — mock `ReporterFactory`
 
-Add property:
+Override the factory method on `ReporterFactoryMock`:
 
 ```python
-@property
-def xxx_reporter(self):
-    return XxxMock(self.kwargs["ofm_pool"])
+def xxx(self) -> db_reporters.XxxReporter:
+    return XxxMock(self._ofm_pool)
 ```
 
 #### `tests/fixtures/task_fixtures.py` — Schema + Task fixtures
@@ -660,10 +661,22 @@ async def test_generate_xxx_report(client, task, request, arq_redis):
 #### `tests/integration/test_reports.py` — service test
 
 ```python
-async def test_xxx_report(..., process_pool):
-    await xxx_report(path, field_id, reservoir_id, well, mock_dao, process_pool)
-    assert (path / "xxx.zip").exists()
+async def test_xxx_report(reporters, process_pool, tmp_path, task_xxx):
+    await xxx_report(
+        task_xxx,
+        tmp_path,
+        XxxDeps(dao=reporters.xxx(), pool=process_pool),
+    )
+    assert Path(f"{tmp_path}.zip").exists()
 ```
+
+#### `tests/unit/entrypoints/test_registry.py` — route snapshot
+
+Add `"report:xxx"` to `_EXPECTED_ROUTES` and increment the route count in `test_registry_matches_snapshot` (otherwise the snapshot test fails).
+
+#### `tests/unit/wiring/test_factories.py` — factory guard test
+
+Add `("xxx", (...))` to `test_reporter_factory_raises_without_ofm_pool` (for OFM/mixed reports) or `test_reporter_factory_raises_without_local_pool` (for PostgreSQL-only reports).
 
 #### `tests/integration/api/conftest.py` — register fixtures
 
@@ -710,7 +723,7 @@ app/
 │   │       ├── __init__.py                   ✎
 │   │       └── <report>_params.py            ✚
 │   └── services/
-│       ├── entrypoints/arq.py                ✎
+│       ├── entrypoints/handlers/reports.py   ✎
 │       └── reports/
 │           ├── __init__.py                   ✎
 │           └── <report>.py                   ✚
@@ -721,7 +734,7 @@ app/
 │   │   └── querysets/<report>/
 │   │       ├── __init__.py                   ✚
 │   │       └── properties.py                 ✚
-│   └── holder.py                             ✎
+│   └── wiring/reporters.py                   ✎
 ├── static/javascript/reports/load.js         ✎
 └── templates/reports/macros/forms.html       ✎
 
@@ -732,20 +745,23 @@ tests/
 │   │   ├── conftest.py                       ✎
 │   │   └── test_reports.py                   ✎
 │   └── test_reports.py                       ✎
-└── mocks/
-    ├── holder.py                             ✎
-    └── reporters.py                          ✎
+├── mocks/
+│   ├── factories.py                          ✎
+│   └── reporters.py                          ✎
+└── unit/
+    ├── entrypoints/test_registry.py          ✎
+    └── wiring/test_factories.py              ✎
 ```
 
 ---
 
 ## Important conventions
 
-- **`route_fields` determines dispatch**: `route_fields=["task_id", "name"]` with `name=ReportName.xxx` produces `route_url = "report:xxx"` which matches `@registry.add("report:xxx")` in the ARQ worker.
+- **`route_fields` determines dispatch**: `route_fields=["task_id", "name"]` with `name=ReportName.xxx` produces `route_url = "report:xxx"`, which must be registered in `app/core/services/entrypoints/handlers/reports.py` (`register()`) and mirrored in `tests/unit/entrypoints/test_registry.py`.
 - **DTOs inherit `TaskReport`**, not `TaskBase`. `TaskReport` provides `name: ReportName` and `filename_prefix` (default: `self.name.value`). Override `filename_prefix` for custom file naming (e.g. `TaskOwcResp` overrides it to `"{field}_{reservoir}_{well}"`).
 - **`ReportResponse`** (not `BaseResponse`) is used for all report response aliases. Its `propagate_prefix` validator copies `task.filename_prefix` → `job.prefix` → `file_id`.
 - **`OfmBaseDAO`** in `app/infrastructure/db/dao/sql/reporters/ofm.py` is the base class for OFM reporters. Study an existing reporter (e.g. `profile.py`, `matbal.py`) before implementing.
-- **`HolderDAO`** in `app/infrastructure/holder.py` is the service locator. Each reporter needs a `@property` here.
+- **`ReporterFactory` & `WorkerContext`**: `ReporterFactory` (`app/infrastructure/wiring/reporters.py`) builds report DAOs directly from pools and raises `OfmUnavailableError` when OFM is unavailable. Handlers read `wc = get_context(ctx)`, build `XxxDeps` before calling `wc.result_dir(response.job)`, and pass `(task, path, deps)` to the service.
 - **Always read existing similar files before writing new ones** — mimic patterns for imports, naming, and structure.
 - **Frontend ID convention**: `{report.path}{Suffix}` where `Suffix` starts with uppercase, e.g. `owc_respFields`, `profileWell`.
 - Prefer `make_archive(str(path), "zip", root_dir=path)` for final output bundling.

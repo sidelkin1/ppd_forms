@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from shutil import make_archive
@@ -9,6 +10,7 @@ import pandas as pd
 from dateutil.relativedelta import relativedelta
 
 from app.core.config.models.mmb import MmbSettings
+from app.core.models.dto import TaskMmb
 from app.core.utils.process_pool import ProcessPoolManager
 from app.core.utils.save_dataframe import save_to_csv
 from app.infrastructure.db.dao.complex.reporters import MmbReporter
@@ -454,19 +456,20 @@ async def _param_task(
     )
 
 
-async def mmb_report(
-    path: Path,
-    alternative: bool,
-    dao: MmbReporter,
-    pool: ProcessPoolManager,
-    delimiter: str,
-    csv_config: CsvSettings,
-    mmb_config: MmbSettings,
-) -> None:
-    descr = await dao.get_description()
-    uids = _get_uids(descr, delimiter)
+@dataclass(frozen=True, slots=True)
+class MmbDeps:
+    dao: MmbReporter
+    pool: ProcessPoolManager
+    delimiter: str
+    csv_config: CsvSettings
+    mmb_config: MmbSettings
+
+
+async def mmb_report(task: TaskMmb, path: Path, deps: MmbDeps) -> None:
+    descr = await deps.dao.get_description()
+    uids = _get_uids(descr, deps.delimiter)
     uid_list = uids.agg("".join, axis=1).to_list()
-    hist = await dao.get_history(uid_list, alternative)
+    hist = await deps.dao.get_history(uid_list, task.alternative)
     zero_time = _get_zero_time(hist["rates"])
     to_tank = _tank_mapping(descr)
     async with asyncio.TaskGroup() as tg:
@@ -476,22 +479,22 @@ async def mmb_report(
                 descr,
                 uids,
                 hist,
-                pool,
-                csv_config,
+                deps.pool,
+                deps.csv_config,
                 zero_time,
                 to_tank,
-                mmb_config,
+                deps.mmb_config,
             )
         )
         tg.create_task(
             _param_task(
                 path,
                 descr,
-                pool,
-                csv_config,
+                deps.pool,
+                deps.csv_config,
                 zero_time,
                 to_tank,
-                mmb_config,
+                deps.mmb_config,
             )
         )
     make_archive(str(path), "zip", root_dir=path)

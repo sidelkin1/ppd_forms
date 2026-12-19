@@ -14,6 +14,8 @@ from PIL import Image as PILImage
 
 from app.core.models.dto import WellTestResult
 from app.core.services.reports.well_test import (
+    WellTestDeps,
+    WellTestSettings,
     _concat_tests,
     _process_data,
     _resolve_history_branches,
@@ -25,7 +27,7 @@ from app.infrastructure.db.dao.complex.reporters.well_test import (
     WellTestReporter,
 )
 from app.infrastructure.db.dao.sql.reporters.ofm_well_test import PERF_COLUMNS
-from app.infrastructure.holder import HolderDAO
+from app.infrastructure.wiring import ReporterFactory
 from tests.mocks.reporters import (
     FileWellTestMock,
     LocalWellTestMock,
@@ -107,15 +109,13 @@ def _reporter(
     )
 
 
-class _HistoryHolder(HolderDAO):
-    """Хранитель только с БД-зависимостями — без ``path``/``delimiter``."""
+class _HistoryFactory(ReporterFactory):
+    """Фабрика только с БД-зависимостями — без файловых параметров."""
 
-    @property
-    def db_local_well_test_reporter(self) -> LocalWellTestMock:
+    def local_well_test(self) -> LocalWellTestMock:
         return LocalWellTestMock(pd.DataFrame())
 
-    @property
-    def db_ofm_well_test_reporter(self) -> OfmWellTestMock:
+    def ofm_well_test(self) -> OfmWellTestMock:
         return OfmWellTestMock()
 
 
@@ -510,17 +510,14 @@ async def test_history_reporter_read_all_without_file_reporter() -> None:
     assert not hasattr(reporter, "results")
 
 
-def test_holder_creates_history_reporter_without_file_kwargs() -> None:
-    holder = _HistoryHolder(local_pool=None, ofm_pool=None)
+def test_reporter_factory_creates_history_reporter_without_file_args() -> None:
+    factory = _HistoryFactory(local_pool=None, ofm_pool=None)
 
-    reporter = holder.well_test_history_reporter
+    reporter = factory.well_test_history()
 
     assert isinstance(reporter, WellTestHistoryReporter)
     assert isinstance(reporter.history, LocalWellTestMock)
     assert isinstance(reporter.ofm, OfmWellTestMock)
-    # свойство не требует path и delimiter из kwargs
-    assert "path" not in holder.kwargs
-    assert "delimiter" not in holder.kwargs
 
 
 @pytest.mark.asyncio
@@ -802,14 +799,14 @@ async def test_generate_well_test_report_fills_template_without_archive(
     pool = ProcessPoolManager(max_workers=1)
     try:
         await generate_well_test_report(
-            tmp_path,
-            well_test_template,
             results,
-            12,
-            5,
-            1.0,
-            dao,
-            pool,
+            tmp_path,
+            WellTestSettings(gtm_period=12, gdis_period=5, radius=1.0),
+            WellTestDeps(
+                template=well_test_template,
+                dao=dao,  # type: ignore[arg-type]
+                pool=pool,
+            ),
         )
     finally:
         pool.close()

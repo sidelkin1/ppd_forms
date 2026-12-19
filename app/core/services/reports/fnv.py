@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 from structlog.stdlib import BoundLogger
 
-from app.core.models.dto import UneftFieldDB
+from app.core.models.dto import TaskFNV, UneftFieldDB
 from app.core.services.reports.log.context import LogContext
 from app.infrastructure.db.dao.sql.reporters import FnvReporter
 
@@ -385,13 +385,11 @@ async def _save_countours(
 
 
 async def fnv_report(
+    task: TaskFNV,
     path: Path,
-    field: UneftFieldDB,
-    min_radius: float,
-    alternative: bool,
     fnv: FnvReporter,
 ) -> None:
-    result_path = path / field.name
+    result_path = path / task.field.name
     # каталог создаём до try: иначе ошибка mkdir уйдёт в finally и
     # make_archive упадёт с FileNotFoundError, затерев исходный traceback
     result_path.mkdir(parents=True, exist_ok=True)
@@ -399,11 +397,11 @@ async def fnv_report(
         with LogContext(str(result_path), result_path / "fnv.log") as logger:
             try:
                 await logger.awarning("Start")
-                await logger.awarning("Field = %s", field.name)
-                await logger.awarning("Min radius = %s", min_radius)
-                await logger.awarning("Alternative = %s", alternative)
+                await logger.awarning("Field = %s", task.field.name)
+                await logger.awarning("Min radius = %s", task.min_radius)
+                await logger.awarning("Alternative = %s", task.alternative)
                 contours = await _make_contours(
-                    field, min_radius, alternative, fnv, logger
+                    task.field, task.min_radius, task.alternative, fnv, logger
                 )
                 await _save_countours(result_path, contours, logger)
                 await logger.awarning("Finish")
@@ -411,7 +409,8 @@ async def fnv_report(
                 # лог с трейсбеком остаётся в архиве, но задача должна
                 # упасть - иначе ошибка не видна в интерфейсе
                 await logger.aexception(
-                    "Ошибка во время обработки месторождения %s", field.name
+                    "Ошибка во время обработки месторождения %s",
+                    task.field.name,
                 )
                 raise
     finally:

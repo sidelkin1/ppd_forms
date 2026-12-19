@@ -1,9 +1,11 @@
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from shutil import make_archive
 
 import pandas as pd
 
+from app.core.models.dto import TaskOilLoss
 from app.core.utils.process_pool import ProcessPoolManager
 from app.core.utils.save_dataframe import save_to_excel
 from app.infrastructure.db.dao.sql.reporters.oil_loss import (
@@ -41,14 +43,18 @@ def _process_data(df: pd.DataFrame, date_to: date) -> pd.DataFrame:
     return df
 
 
+@dataclass(frozen=True, slots=True)
+class OilLossDeps:
+    dao: FirstRateOilLossReporter | MaxRateOilLossReporter
+    pool: ProcessPoolManager
+
+
 async def oil_loss_report(
-    path: Path,
-    date_from: date,
-    date_to: date,
-    dao: FirstRateOilLossReporter | MaxRateOilLossReporter,
-    pool: ProcessPoolManager,
+    task: TaskOilLoss, path: Path, deps: OilLossDeps
 ) -> None:
-    df = await dao.read_one(date_from=date_from, date_to=date_to)
-    df = await pool.run(_process_data, df, date_to)
+    df = await deps.dao.read_one(
+        date_from=task.date_from, date_to=task.date_to
+    )
+    df = await deps.pool.run(_process_data, df, task.date_to)
     await save_to_excel(df, path / "oil_loss.xlsx")
     make_archive(str(path), "zip", root_dir=path)

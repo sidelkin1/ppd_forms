@@ -43,6 +43,21 @@ from app.core.services.reports import (
     prolong_report,
     well_test_report,
 )
+from app.core.services.reports.inj_loss import InjLossDeps
+from app.core.services.reports.isobar.main import IsobarDeps
+from app.core.services.reports.matbal import MatbalDeps
+from app.core.services.reports.matrix import MatrixDeps
+from app.core.services.reports.mmb import MmbDeps
+from app.core.services.reports.oil_loss import OilLossDeps
+from app.core.services.reports.opp_per_year import OppPerYearDeps
+from app.core.services.reports.owc_resp import OwcRespDeps, OwcRespTemplates
+from app.core.services.reports.profile import ProfileDeps
+from app.core.services.reports.prolong import ProlongDeps
+from app.core.services.reports.well_test import (
+    WellTestDeps,
+    WellTestReportDeps,
+    WellTestSettings,
+)
 from app.core.services.uneft import uneft_fields, uneft_reservoirs, uneft_wells
 from app.core.utils.concurrency_limit import concurrency_limit
 from app.initial_data import initialize_mapper
@@ -210,12 +225,13 @@ async def create_profile_report(
 ) -> None:
     wc = get_context(ctx)
     await profile_report(
+        response.task,
         wc.result_dir(response.job),
-        response.task.date_from,
-        response.task.date_to,
-        wc.reporters.profile(),
-        wc.pool,
-        wc.app_config.delimiter,
+        ProfileDeps(
+            dao=wc.reporters.profile(),
+            pool=wc.pool,
+            delimiter=wc.app_config.delimiter,
+        ),
     )
 
 
@@ -225,13 +241,13 @@ async def create_first_rate_inj_loss_report(
 ) -> None:
     wc = get_context(ctx)
     await inj_loss_report(
+        response.task,
         wc.result_dir(response.job),
-        response.task.date_from,
-        response.task.date_to,
-        response.task.neighbs_from_ns_ppd,
-        wc.reporters.inj_loss(LossMode.first_rate),
-        wc.pool,
-        wc.app_config.delimiter,
+        InjLossDeps(
+            dao=wc.reporters.inj_loss(LossMode.first_rate),
+            pool=wc.pool,
+            delimiter=wc.app_config.delimiter,
+        ),
     )
 
 
@@ -241,13 +257,13 @@ async def create_max_rate_inj_loss_report(
 ) -> None:
     wc = get_context(ctx)
     await inj_loss_report(
+        response.task,
         wc.result_dir(response.job),
-        response.task.date_from,
-        response.task.date_to,
-        response.task.neighbs_from_ns_ppd,
-        wc.reporters.inj_loss(LossMode.max_rate),
-        wc.pool,
-        wc.app_config.delimiter,
+        InjLossDeps(
+            dao=wc.reporters.inj_loss(LossMode.max_rate),
+            pool=wc.pool,
+            delimiter=wc.app_config.delimiter,
+        ),
     )
 
 
@@ -257,11 +273,12 @@ async def create_first_rate_oil_loss_report(
 ) -> None:
     wc = get_context(ctx)
     await oil_loss_report(
+        response.task,
         wc.result_dir(response.job),
-        response.task.date_from,
-        response.task.date_to,
-        wc.reporters.oil_loss(LossMode.first_rate),
-        wc.pool,
+        OilLossDeps(
+            dao=wc.reporters.oil_loss(LossMode.first_rate),
+            pool=wc.pool,
+        ),
     )
 
 
@@ -271,11 +288,12 @@ async def create_max_rate_oil_loss_report(
 ) -> None:
     wc = get_context(ctx)
     await oil_loss_report(
+        response.task,
         wc.result_dir(response.job),
-        response.task.date_from,
-        response.task.date_to,
-        wc.reporters.oil_loss(LossMode.max_rate),
-        wc.pool,
+        OilLossDeps(
+            dao=wc.reporters.oil_loss(LossMode.max_rate),
+            pool=wc.pool,
+        ),
     )
 
 
@@ -285,11 +303,9 @@ async def create_opp_per_year_report(
 ) -> None:
     wc = get_context(ctx)
     await opp_per_year_report(
+        response.task,
         wc.result_dir(response.job),
-        response.task.date_from,
-        response.task.date_to,
-        wc.reporters.opp_per_year(),
-        wc.pool,
+        OppPerYearDeps(dao=wc.reporters.opp_per_year(), pool=wc.pool),
     )
 
 
@@ -300,16 +316,13 @@ async def create_matrix_report(
     wc = get_context(ctx)
     upload_dir = wc.upload_dir(response.job)
     await matrix_report(
+        response.task,
         wc.result_dir(response.job),
-        response.task.date_from,
-        response.task.date_to,
-        response.task.base_period,
-        response.task.pred_period,
-        response.task.excludes,
-        response.task.on_date,
-        wc.reporters.matrix(upload_dir, response.task.wells),
-        wc.pool,
-        wc.app_config.delimiter,
+        MatrixDeps(
+            dao=wc.reporters.matrix(upload_dir, response.task.wells),
+            pool=wc.pool,
+            delimiter=wc.app_config.delimiter,
+        ),
     )
 
 
@@ -322,13 +335,13 @@ async def create_isobar_report(
     if not template.exists():
         raise FileNotFoundError(f"Файл {response.task.file} не найден")
     await isobar_report(
+        response.task,
         wc.result_dir(response.job),
-        template,
-        response.task.previous_date,
-        response.task.on_date,
-        response.task.stock_date,
-        wc.reporters.isobar(template),
-        wc.pool,
+        IsobarDeps(
+            template=template,
+            dao=wc.reporters.isobar(template),
+            pool=wc.pool,
+        ),
     )
 
 
@@ -340,10 +353,8 @@ async def create_fnv_report(
     limit = concurrency_limit("fnv", wc.app_config.fnv_concurrency)
     async with limit:
         await fnv_report(
+            response.task,
             wc.result_dir(response.job),
-            response.task.field,
-            response.task.min_radius,
-            response.task.alternative,
             wc.reporters.fnv(),
         )
 
@@ -354,14 +365,13 @@ async def create_matbal_report(
 ) -> None:
     wc = get_context(ctx)
     await matbal_report(
+        response.task,
         wc.result_dir(response.job),
-        wc.data_dir / "matbal_template.xlsm",
-        response.task.field,
-        response.task.reservoirs,
-        response.task.wells,
-        response.task.alternative,
-        wc.reporters.matbal(),
-        wc.pool,
+        MatbalDeps(
+            template=wc.data_dir / "matbal_template.xlsm",
+            dao=wc.reporters.matbal(),
+            pool=wc.pool,
+        ),
     )
 
 
@@ -372,12 +382,16 @@ async def create_prolong_report(
     wc = get_context(ctx)
     upload_dir = wc.upload_dir(response.job)
     await prolong_report(
+        response.task,
         wc.result_dir(response.job),
-        wc.sources.prolong_expected(upload_dir / response.task.expected),
-        upload_dir / response.task.actual,
-        response.task.interpolations,
-        wc.pool,
-        wc.csv_config,
+        ProlongDeps(
+            expected=wc.sources.prolong_expected(
+                upload_dir / response.task.expected
+            ),
+            actual=upload_dir / response.task.actual,
+            pool=wc.pool,
+            csv_config=wc.csv_config,
+        ),
     )
 
 
@@ -387,15 +401,16 @@ async def create_mmb_report(
 ) -> None:
     wc = get_context(ctx)
     path = wc.upload(response.job, response.task.file)
-    mmb_config = get_mmb_settings()
     await mmb_report(
+        response.task,
         wc.result_dir(response.job),
-        response.task.alternative,
-        wc.reporters.mmb(path),
-        wc.pool,
-        wc.app_config.delimiter,
-        wc.csv_config,
-        mmb_config,
+        MmbDeps(
+            dao=wc.reporters.mmb(path),
+            pool=wc.pool,
+            delimiter=wc.app_config.delimiter,
+            csv_config=wc.csv_config,
+            mmb_config=get_mmb_settings(),
+        ),
     )
 
 
@@ -405,8 +420,8 @@ async def create_compensation_report(
 ) -> None:
     wc = get_context(ctx)
     await compensation_report(
+        response.task,
         wc.result_dir(response.job),
-        response.task.on_date,
         wc.reporters.compensation(),
     )
 
@@ -418,13 +433,13 @@ async def create_well_test_report(
     wc = get_context(ctx)
     path = wc.upload(response.job, response.task.file)
     await well_test_report(
+        response.task,
         wc.result_dir(response.job),
-        wc.data_dir / "well_test_template.xlsx",
-        response.task.gtm_period,
-        response.task.gdis_period,
-        response.task.radius,
-        wc.reporters.well_test(path, wc.app_config.delimiter),
-        wc.pool,
+        WellTestReportDeps(
+            template=wc.data_dir / "well_test_template.xlsx",
+            dao=wc.reporters.well_test(path, wc.app_config.delimiter),
+            pool=wc.pool,
+        ),
     )
 
 
@@ -438,27 +453,27 @@ async def create_owc_resp_report(
     сервисом ``owc_resp_report`` и упаковываются там же в один архив.
     """
     wc = get_context(ctx)
-    defaults = get_well_test_defaults()
     data_dir = wc.data_dir
     await owc_resp_report(
+        response.task,
         wc.result_dir(response.job),
-        data_dir / "owc_resp_template.xlsx",
-        data_dir / "analytics_template.xlsx",
-        data_dir / "rn_vega_template.xlsx",
-        data_dir / "well_test_template.xlsx",
-        response.task.field,
-        response.task.reservoir,
-        response.task.well,
-        response.task.pressure,
-        response.task.depth,
-        response.task.well_test,
-        response.task.on_date,
-        defaults.gtm_period,
-        defaults.gdis_period,
-        defaults.radius,
-        wc.reporters.owc_resp(),
-        wc.reporters.well_test_history(),
-        wc.pool,
+        OwcRespDeps(
+            templates=OwcRespTemplates(
+                calculator=data_dir / "owc_resp_template.xlsx",
+                analytics=data_dir / "analytics_template.xlsx",
+                rn_vega=data_dir / "rn_vega_template.xlsx",
+            ),
+            dao=wc.reporters.owc_resp(),
+            well_test=WellTestDeps(
+                template=data_dir / "well_test_template.xlsx",
+                dao=wc.reporters.well_test_history(),
+                pool=wc.pool,
+            ),
+            well_test_settings=WellTestSettings.from_defaults(
+                get_well_test_defaults()
+            ),
+            pool=wc.pool,
+        ),
     )
 
 

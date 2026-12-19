@@ -1,5 +1,6 @@
 import asyncio
 from copy import copy
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from shutil import make_archive
@@ -14,7 +15,7 @@ from openpyxl.utils.dataframe import dataframe_to_rows
 from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.writer.excel import save_workbook
 
-from app.core.models.dto import WellTestResult
+from app.core.models.dto import TaskOwcResp, WellTestResult
 from app.core.models.dto.db.field_list import UneftFieldDB
 from app.core.models.dto.db.reservoir_list import UneftReservoirDB
 from app.core.models.enums import (
@@ -22,11 +23,12 @@ from app.core.models.enums import (
     WELL_TEST_PURPOSES,
     WellTest,
 )
-from app.core.services.reports.well_test import generate_well_test_report
-from app.core.utils.process_pool import ProcessPoolManager
-from app.infrastructure.db.dao.complex.reporters import (
-    WellTestHistoryReporter,
+from app.core.services.reports.well_test import (
+    WellTestDeps,
+    WellTestSettings,
+    generate_well_test_report,
 )
+from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.db.dao.sql.reporters import OwcRespReporter
 
 _CALCULATOR_FIELD = "B1"
@@ -544,25 +546,24 @@ async def generate_owc_resp_files(
             )
 
 
+@dataclass(frozen=True, slots=True)
+class OwcRespTemplates:
+    calculator: Path
+    analytics: Path
+    rn_vega: Path
+
+
+@dataclass(frozen=True, slots=True)
+class OwcRespDeps:
+    templates: OwcRespTemplates
+    dao: OwcRespReporter
+    well_test: WellTestDeps
+    well_test_settings: WellTestSettings
+    pool: ProcessPoolManager
+
+
 async def owc_resp_report(
-    path: Path,
-    calculator_template: Path,
-    analytics_template: Path,
-    rn_vega_template: Path,
-    well_test_template: Path,
-    field: UneftFieldDB,
-    reservoir: UneftReservoirDB,
-    well: str,
-    pressure: float,
-    depth: float,
-    well_test: WellTest,
-    on_date: date,
-    gtm_period: int,
-    gdis_period: int,
-    radius: float,
-    dao: OwcRespReporter,
-    well_test_dao: WellTestHistoryReporter,
-    pool: ProcessPoolManager,
+    task: TaskOwcResp, path: Path, deps: OwcRespDeps
 ) -> None:
     """Отчёт ``owc_resp`` вместе с заполненным шаблоном ГДИС.
 
@@ -572,31 +573,36 @@ async def owc_resp_report(
     создаётся) и упаковываются одним ``make_archive``.
     """
     dfs = await _prepare_owc_resp_data(
-        field, reservoir, well, pressure, depth, on_date, dao, pool
+        task.field,
+        task.reservoir,
+        task.well,
+        task.pressure,
+        task.depth,
+        task.on_date,
+        deps.dao,
+        deps.pool,
     )
-    result = _to_well_test_result(dfs["props"], reservoir, well_test, on_date)
+    result = _to_well_test_result(
+        dfs["props"], task.reservoir, task.well_test, task.on_date
+    )
     async with asyncio.TaskGroup() as tg:
         tg.create_task(
             generate_owc_resp_files(
                 dfs,
                 path,
-                calculator_template,
-                analytics_template,
-                rn_vega_template,
-                well_test,
-                pool,
+                deps.templates.calculator,
+                deps.templates.analytics,
+                deps.templates.rn_vega,
+                task.well_test,
+                deps.pool,
             )
         )
         tg.create_task(
             generate_well_test_report(
-                path,
-                well_test_template,
                 [result],
-                gtm_period,
-                gdis_period,
-                radius,
-                well_test_dao,
-                pool,
+                path,
+                deps.well_test_settings,
+                deps.well_test,
             )
         )
     make_archive(str(path), "zip", root_dir=path)

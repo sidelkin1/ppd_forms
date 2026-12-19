@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from shutil import make_archive
@@ -6,6 +7,7 @@ from typing import Any
 import pandas as pd
 from dateutil.relativedelta import relativedelta
 
+from app.core.models.dto import TaskMatrix
 from app.core.models.enums import ExcludeGTM
 from app.core.utils.process_pool import ProcessPoolManager
 from app.core.utils.save_dataframe import save_to_excel
@@ -355,35 +357,37 @@ def _process_data(
     return df
 
 
+@dataclass(frozen=True, slots=True)
+class MatrixDeps:
+    dao: MatrixReporter
+    pool: ProcessPoolManager
+    delimiter: str
+
+
 async def matrix_report(
-    path: Path,
-    date_from: date,
-    date_to: date,
-    base_period: int,
-    pred_period: int | None,
-    excludes: list[ExcludeGTM],
-    on_date: date | None,
-    dao: MatrixReporter,
-    pool: ProcessPoolManager,
-    delimiter: str,
+    task: TaskMatrix, path: Path, deps: MatrixDeps
 ) -> None:
     mer_date_from, mer_date_to = _get_mer_bounds(
-        date_from, date_to, base_period, pred_period, on_date
+        task.date_from,
+        task.date_to,
+        task.base_period,
+        task.pred_period,
+        task.on_date,
     )
-    dfs = await dao.read_all(
-        date_from=date_from,
-        date_to=date_to,
+    dfs = await deps.dao.read_all(
+        date_from=task.date_from,
+        date_to=task.date_to,
         mer_date_from=mer_date_from,
         mer_date_to=mer_date_to,
     )
-    df = await pool.run(
+    df = await deps.pool.run(
         _process_data,
         dfs,
-        base_period,
-        pred_period,
-        excludes,
-        on_date,
-        delimiter,
+        task.base_period,
+        task.pred_period,
+        task.excludes,
+        task.on_date,
+        deps.delimiter,
     )
     await save_to_excel(df, path / "matrix.xlsx")
     make_archive(str(path), "zip", root_dir=path)

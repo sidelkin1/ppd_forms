@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from shutil import make_archive
@@ -13,7 +14,7 @@ from openpyxl.worksheet.formula import ArrayFormula
 from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.writer.excel import save_workbook
 
-from app.core.models.dto import UneftFieldDB, UneftReservoirDB
+from app.core.models.dto import TaskMatbal
 from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.db.dao.complex.reporters import MatbalReporter
 
@@ -217,21 +218,21 @@ def _process_data(
     return df
 
 
+@dataclass(frozen=True, slots=True)
+class MatbalDeps:
+    template: Path
+    dao: MatbalReporter
+    pool: ProcessPoolManager
+
+
 async def matbal_report(
-    path: Path,
-    template: Path,
-    field: UneftFieldDB,
-    reservoirs: list[UneftReservoirDB],
-    wells: list[str],
-    alternative: bool,
-    dao: MatbalReporter,
-    pool: ProcessPoolManager,
+    task: TaskMatbal, path: Path, deps: MatbalDeps
 ) -> None:
-    dfs = await dao.read_all(
-        field_id=field.id,
-        reservoirs=reservoirs,
-        wells=wells,
-        alternative=alternative,
+    dfs = await deps.dao.read_all(
+        field_id=task.field.id,
+        reservoirs=task.reservoirs,
+        wells=task.wells,
+        alternative=task.alternative,
     )
-    await pool.run(_process_data, dfs, path, template)
+    await deps.pool.run(_process_data, dfs, path, deps.template)
     make_archive(str(path), "zip", root_dir=path)

@@ -16,8 +16,19 @@ from openpyxl.cell.rich_text import CellRichText
 from app.common.config.models.paths import Paths
 from app.common.paths import PathProvider
 from app.core.config.main import get_well_test_defaults
-from app.core.models.dto import JobStamp, OwcRespResponse, UneftFieldDB
-from app.core.models.enums import WellTest
+from app.core.models.dto import (
+    JobStamp,
+    OwcRespResponse,
+    TaskFNV,
+    TaskInjLoss,
+    TaskIsobar,
+    TaskMatrix,
+    TaskOilLoss,
+    TaskOppPerYear,
+    TaskProfile,
+    UneftFieldDB,
+)
+from app.core.models.enums import LossMode, ReportName, WellTest
 from app.core.services.entrypoints.arq import create_owc_resp_report
 from app.core.services.entrypoints.context import WorkerContext, set_context
 from app.core.services.reports import (
@@ -31,19 +42,30 @@ from app.core.services.reports import (
     profile_report,
 )
 from app.core.services.reports import owc_resp as owc_resp_module
+from app.core.services.reports.inj_loss import InjLossDeps
 from app.core.services.reports.isobar.columns import SHEET as ISOBAR_SHEET
+from app.core.services.reports.isobar.main import IsobarDeps
 from app.core.services.reports.isobar.preparation import prepare_dataframe
+from app.core.services.reports.matrix import MatrixDeps
+from app.core.services.reports.oil_loss import OilLossDeps
+from app.core.services.reports.opp_per_year import OppPerYearDeps
 from app.core.services.reports.owc_resp import (
     _NO_DATA,
     _NO_DATA_COLOR,
     _RN_VEGA_ON_DATE,
     _RN_VEGA_PRESSURE_CELL,
+    OwcRespDeps,
+    OwcRespTemplates,
+)
+from app.core.services.reports.profile import ProfileDeps
+from app.core.services.reports.well_test import (
+    WellTestDeps,
+    WellTestSettings,
 )
 from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.db.dao.complex.reporters import (
     WellTestHistoryReporter,
 )
-from app.infrastructure.db.dao.sql.reporters import LocalBaseDAO
 from app.infrastructure.db.dao.sql.reporters.querysets import (
     isobar as isobar_querysets,
 )
@@ -227,24 +249,23 @@ def owc_resp_runner(
         defaults = get_well_test_defaults()
         holder = holder_factory(**holder_kwargs)
         await owc_resp_report(
+            task,
             path,
-            data_dir / "owc_resp_template.xlsx",
-            data_dir / "analytics_template.xlsx",
-            data_dir / "rn_vega_template.xlsx",
-            data_dir / "well_test_template.xlsx",
-            task.field,
-            task.reservoir,
-            task.well,
-            task.pressure,
-            task.depth,
-            task.well_test,
-            task.on_date,
-            defaults.gtm_period,
-            defaults.gdis_period,
-            defaults.radius,
-            holder.owc_resp_reporter,
-            holder.well_test_history_reporter,
-            process_pool,
+            OwcRespDeps(
+                templates=OwcRespTemplates(
+                    calculator=data_dir / "owc_resp_template.xlsx",
+                    analytics=data_dir / "analytics_template.xlsx",
+                    rn_vega=data_dir / "rn_vega_template.xlsx",
+                ),
+                dao=holder.owc_resp_reporter,
+                well_test=WellTestDeps(
+                    template=data_dir / "well_test_template.xlsx",
+                    dao=holder.well_test_history_reporter,
+                    pool=process_pool,
+                ),
+                well_test_settings=WellTestSettings.from_defaults(defaults),
+                pool=process_pool,
+            ),
         )
         return path
 
@@ -311,35 +332,80 @@ async def test_reports(
 ):
     date_from = date(2000, 1, 1)
     date_to = date(2001, 1, 1)
-    dao_: LocalBaseDAO = getattr(pool_holder, dao)
+    dao_: Any = getattr(pool_holder, dao)
     if dao == "matrix_reporter":
+        task: Any = TaskMatrix(
+            name=ReportName.matrix,
+            date_from=date_from,
+            date_to=date_to,
+            base_period=1,
+            pred_period=12,
+            excludes=[],
+            on_date=date_to,
+            wells=None,
+        )
         await service(
+            task,
             tmp_path,
-            date_from,
-            date_to,
-            1,
-            12,
-            [],
-            date_to,
-            dao_,
-            process_pool,
-            ",",
+            MatrixDeps(dao=dao_, pool=process_pool, delimiter=","),
+        )
+    elif dao == "opp_per_year_reporter":
+        task = TaskOppPerYear(
+            name=ReportName.opp_per_year,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        await service(
+            task, tmp_path, OppPerYearDeps(dao=dao_, pool=process_pool)
         )
     elif dao in (
-        "opp_per_year_reporter",
         "first_rate_oil_loss_reporter",
         "max_rate_oil_loss_reporter",
     ):
-        await service(tmp_path, date_from, date_to, dao_, process_pool)
+        mode = (
+            LossMode.first_rate
+            if dao.startswith("first_")
+            else LossMode.max_rate
+        )
+        task = TaskOilLoss(
+            name=ReportName.oil_loss,
+            mode=mode,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        await service(task, tmp_path, OilLossDeps(dao=dao_, pool=process_pool))
     elif dao in (
         "first_rate_inj_loss_reporter",
         "max_rate_inj_loss_reporter",
     ):
+        mode = (
+            LossMode.first_rate
+            if dao.startswith("first_")
+            else LossMode.max_rate
+        )
+        task = TaskInjLoss(
+            name=ReportName.inj_loss,
+            mode=mode,
+            date_from=date_from,
+            date_to=date_to,
+            neighbs_from_ns_ppd=True,
+        )
         await service(
-            tmp_path, date_from, date_to, True, dao_, process_pool, ","
+            task,
+            tmp_path,
+            InjLossDeps(dao=dao_, pool=process_pool, delimiter=","),
         )
     else:
-        await service(tmp_path, date_from, date_to, dao_, process_pool, ",")
+        task = TaskProfile(
+            name=ReportName.profile,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        await service(
+            task,
+            tmp_path,
+            ProfileDeps(dao=dao_, pool=process_pool, delimiter=","),
+        )
     df_expected = pd.read_excel(result_dir / expected_report)
     df_actual = pd.read_excel(tmp_path / resulted_report)
     pd.testing.assert_frame_equal(df_actual, df_expected, atol=1e-4)
@@ -401,16 +467,13 @@ async def test_fnv_report(
         request_id="1234567890", user_id="test_user"
     )
     fnv_dir = result_dir / "fnv"
-    field = UneftFieldDB(id=1, name="F1")
-    min_radius = 0
-    alternative = False
-    await fnv_report(
-        tmp_path,
-        field,
-        min_radius,
-        alternative,
-        pool_holder.fnv_reporter,
+    task = TaskFNV(
+        name=ReportName.fnv,
+        field=UneftFieldDB(id=1, name="F1"),
+        min_radius=0,
+        alternative=False,
     )
+    await fnv_report(task, tmp_path, pool_holder.fnv_reporter)
     parts = ["/".join(file.parts[-2:]) for file in fnv_dir.glob("*/*.txt")]
     _, mismatch, errors = cmpfiles(tmp_path, fnv_dir, parts)
     assert not mismatch
@@ -915,14 +978,21 @@ async def test_isobar_report(
     holder = holder_factory(path=template)
     result = tmp_path / "result"
     result.mkdir()
+    task = TaskIsobar(
+        name=ReportName.isobar,
+        file=template.name,
+        previous_date=date(2026, 7, 1),
+        on_date=date(2026, 10, 1),
+        stock_date=date(2026, 9, 1),
+    )
     await isobar_report(
+        task,
         result,
-        template,
-        date(2026, 7, 1),
-        date(2026, 10, 1),
-        date(2026, 9, 1),
-        holder.isobar_reporter,
-        process_pool,
+        IsobarDeps(
+            template=template,
+            dao=holder.isobar_reporter,
+            pool=process_pool,
+        ),
     )
 
     assert Path(str(result) + ".zip").exists()

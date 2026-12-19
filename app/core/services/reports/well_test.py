@@ -1,4 +1,5 @@
 from copy import copy, deepcopy
+from dataclasses import dataclass
 from datetime import date
 from io import BytesIO
 from pathlib import Path
@@ -21,7 +22,8 @@ from openpyxl.writer.excel import save_workbook
 from PIL import Image as PILImage
 from PIL import ImageOps
 
-from app.core.models.dto import WellTestResult
+from app.core.config.models.well_test import WellTestDefaults
+from app.core.models.dto import TaskWellTest, WellTestResult
 from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.db.dao.complex.reporters import (
     WellTestHistoryReporter,
@@ -487,24 +489,66 @@ def _process_data(
     result = path / template.name
     tests = _concat_tests(dfs["tests"], results, dfs["perfs"])
     neighb_tests = _add_distance(dfs["neighb_tests"], dfs["neighbs"])
+    wb = None
     try:
         wb = openpyxl.load_workbook(template, rich_text=True)
         _fill_data_sheet(wb, dfs["gtms"], tests, neighb_tests)
         _fill_report_sheet(wb, results, tests, dfs["pvt"], dfs["gtms"])
         save_workbook(wb, result)
     finally:
-        wb.close()
+        if wb is not None:
+            wb.close()
+
+
+@dataclass(frozen=True, slots=True)
+class WellTestSettings:
+    gtm_period: int
+    gdis_period: int
+    radius: float
+
+    @classmethod
+    def from_defaults(cls, defaults: WellTestDefaults) -> "WellTestSettings":
+        return cls(
+            gtm_period=defaults.gtm_period,
+            gdis_period=defaults.gdis_period,
+            radius=defaults.radius,
+        )
+
+    @classmethod
+    def from_task(cls, task: TaskWellTest) -> "WellTestSettings":
+        return cls(
+            gtm_period=task.gtm_period,
+            gdis_period=task.gdis_period,
+            radius=task.radius,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class WellTestDeps:
+    template: Path
+    dao: WellTestHistoryReporter
+    pool: ProcessPoolManager
+
+
+@dataclass(frozen=True, slots=True)
+class WellTestReportDeps:
+    template: Path
+    dao: WellTestReporter
+    pool: ProcessPoolManager
+
+    def as_history_deps(self) -> WellTestDeps:
+        return WellTestDeps(
+            template=self.template,
+            dao=self.dao,
+            pool=self.pool,
+        )
 
 
 async def generate_well_test_report(
-    path: Path,
-    template: Path,
     results: list[WellTestResult],
-    gtm_period: int,
-    gdis_period: int,
-    radius: float,
-    dao: WellTestHistoryReporter,
-    pool: ProcessPoolManager,
+    path: Path,
+    settings: WellTestSettings,
+    deps: WellTestDeps,
 ) -> None:
     """Заполнить шаблон ГДИС историей и текущими замерами.
 
@@ -512,33 +556,23 @@ async def generate_well_test_report(
     в архив — в составе отчёта ``owc_resp`` его упаковывает вызывающая
     сторона вместе с остальными файлами.
     """
-    dfs = await dao.read_all(
+    dfs = await deps.dao.read_all(
         results=results,
-        gtm_period=gtm_period,
-        gdis_period=gdis_period,
-        radius=radius,
+        gtm_period=settings.gtm_period,
+        gdis_period=settings.gdis_period,
+        radius=settings.radius,
     )
-    await pool.run(_process_data, results, dfs, path, template)
+    await deps.pool.run(_process_data, results, dfs, path, deps.template)
 
 
 async def well_test_report(
-    path: Path,
-    template: Path,
-    gtm_period: int,
-    gdis_period: int,
-    radius: float,
-    dao: WellTestReporter,
-    pool: ProcessPoolManager,
+    task: TaskWellTest, path: Path, deps: WellTestReportDeps
 ) -> None:
-    results = await dao.get_results()
+    results = await deps.dao.get_results()
     await generate_well_test_report(
-        path,
-        template,
         results,
-        gtm_period,
-        gdis_period,
-        radius,
-        dao,
-        pool,
+        path,
+        WellTestSettings.from_task(task),
+        deps.as_history_deps(),
     )
     make_archive(str(path), "zip", root_dir=path)

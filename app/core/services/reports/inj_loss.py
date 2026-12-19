@@ -1,10 +1,11 @@
-from datetime import date
+from dataclasses import dataclass
 from pathlib import Path
 from shutil import make_archive
 from typing import Any
 
 import pandas as pd
 
+from app.core.models.dto import TaskInjLoss
 from app.core.utils.process_pool import ProcessPoolManager
 from app.core.utils.save_dataframe import save_to_excel
 from app.infrastructure.db.dao.sql.reporters import (
@@ -231,16 +232,21 @@ def _process_data(
     return df
 
 
+@dataclass(frozen=True, slots=True)
+class InjLossDeps:
+    dao: FirstRateInjLossReporter | MaxRateInjLossReporter
+    pool: ProcessPoolManager
+    delimiter: str
+
+
 async def inj_loss_report(
-    path: Path,
-    date_from: date,
-    date_to: date,
-    neighbs_from_ns_ppd: bool,
-    dao: FirstRateInjLossReporter | MaxRateInjLossReporter,
-    pool: ProcessPoolManager,
-    delimiter: str,
+    task: TaskInjLoss, path: Path, deps: InjLossDeps
 ) -> None:
-    dfs = await dao.read_all(date_from=date_from, date_to=date_to)
-    df = await pool.run(_process_data, dfs, neighbs_from_ns_ppd, delimiter)
+    dfs = await deps.dao.read_all(
+        date_from=task.date_from, date_to=task.date_to
+    )
+    df = await deps.pool.run(
+        _process_data, dfs, task.neighbs_from_ns_ppd, deps.delimiter
+    )
     await save_to_excel(df, path / "inj_loss.xlsx")
     make_archive(str(path), "zip", root_dir=path)

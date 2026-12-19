@@ -1,9 +1,10 @@
-from datetime import date
+from dataclasses import dataclass
 from pathlib import Path
 from shutil import make_archive
 
 import pandas as pd
 
+from app.core.models.dto import TaskProfile
 from app.core.utils.process_pool import ProcessPoolManager
 from app.core.utils.save_dataframe import save_to_excel
 from app.infrastructure.db.dao.sql.reporters import WellProfileReporter
@@ -58,15 +59,19 @@ def _process_data(df: pd.DataFrame, delimiter: str) -> pd.DataFrame:
     return df
 
 
+@dataclass(frozen=True, slots=True)
+class ProfileDeps:
+    dao: WellProfileReporter
+    pool: ProcessPoolManager
+    delimiter: str
+
+
 async def profile_report(
-    path: Path,
-    date_from: date,
-    date_to: date,
-    dao: WellProfileReporter,
-    pool: ProcessPoolManager,
-    delimiter: str,
+    task: TaskProfile, path: Path, deps: ProfileDeps
 ) -> None:
-    df = await dao.read_one(date_from=date_from, date_to=date_to)
-    df = await pool.run(_process_data, df, delimiter)
+    df = await deps.dao.read_one(
+        date_from=task.date_from, date_to=task.date_to
+    )
+    df = await deps.pool.run(_process_data, df, deps.delimiter)
     await save_to_excel(df, path / "profile.xlsx")
     make_archive(str(path), "zip", root_dir=path)

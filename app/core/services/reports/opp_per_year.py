@@ -1,9 +1,10 @@
-from datetime import date
+from dataclasses import dataclass
 from pathlib import Path
 from shutil import make_archive
 
 import pandas as pd
 
+from app.core.models.dto import TaskOppPerYear
 from app.core.utils.process_pool import ProcessPoolManager
 from app.core.utils.save_dataframe import save_to_excel
 from app.infrastructure.db.dao.sql.reporters import OppPerYearReporter
@@ -37,15 +38,19 @@ def _process_data(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     return per_well, per_year
 
 
+@dataclass(frozen=True, slots=True)
+class OppPerYearDeps:
+    dao: OppPerYearReporter
+    pool: ProcessPoolManager
+
+
 async def opp_per_year_report(
-    path: Path,
-    date_from: date,
-    date_to: date,
-    dao: OppPerYearReporter,
-    pool: ProcessPoolManager,
+    task: TaskOppPerYear, path: Path, deps: OppPerYearDeps
 ) -> None:
-    df = await dao.read_one(date_from=date_from, date_to=date_to)
-    per_well, per_year = await pool.run(_process_data, df)
+    df = await deps.dao.read_one(
+        date_from=task.date_from, date_to=task.date_to
+    )
+    per_well, per_year = await deps.pool.run(_process_data, df)
     await save_to_excel(per_well, path / "opp_per_well.xlsx")
     await save_to_excel(per_year, path / "opp_per_year.xlsx")
     make_archive(str(path), "zip", root_dir=path)

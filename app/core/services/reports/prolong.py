@@ -13,7 +13,7 @@ import scipy.interpolate  # type: ignore
 from aiocsv import AsyncWriter
 from scipy.interpolate._interpolate import _PPolyBase  # type: ignore
 
-from app.core.models.dto import ProlongExpected
+from app.core.models.dto import ProlongExpected, TaskProlong
 from app.core.models.enums import Interpolation
 from app.core.services.reports.log.context import LogContext
 from app.core.utils.process_pool import ProcessPoolManager
@@ -220,19 +220,22 @@ async def _handle_failures(
             )
 
 
+@dataclass(frozen=True, slots=True)
+class ProlongDeps:
+    expected: ProlongExpectedDAO
+    actual: Path
+    pool: ProcessPoolManager
+    csv_config: CsvSettings
+
+
 async def prolong_report(
-    path: Path,
-    expected: ProlongExpectedDAO,
-    actual: Path,
-    interpolations: list[Interpolation],
-    pool: ProcessPoolManager,
-    csv_config: CsvSettings,
+    task: TaskProlong, path: Path, deps: ProlongDeps
 ) -> None:
-    expected_values = await expected.get_all()
+    expected_values = await deps.expected.get_all()
     results: asyncio.Queue[ProlongResult] = asyncio.Queue(maxsize=100)
     failures: asyncio.Queue[ProlongError] = asyncio.Queue(maxsize=100)
     with tempfile.TemporaryDirectory() as tmpdir:
-        unpack_archive(actual, tmpdir)
+        unpack_archive(deps.actual, tmpdir)
         async with asyncio.TaskGroup() as tg:
             tasks = [
                 tg.create_task(
@@ -242,17 +245,17 @@ async def prolong_report(
                         interpolation,
                         results,
                         failures,
-                        pool,
+                        deps.pool,
                     )
                 )
                 for expected in expected_values
-                for interpolation in interpolations
+                for interpolation in task.interpolations
             ]
             tg.create_task(
                 _handle_results(
                     path,
-                    csv_config.encoding,
-                    csv_config.delimiter,
+                    deps.csv_config.encoding,
+                    deps.csv_config.delimiter,
                     results,
                     tasks,
                 )

@@ -1,8 +1,7 @@
 import logging
 import re
 import zipfile
-from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
 from datetime import date
 from filecmp import cmpfiles
 from pathlib import Path
@@ -55,7 +54,7 @@ from tests.fixtures.task_fixtures import (  # noqa
     task_owc_resp_pressure,
     task_owc_resp_static,
 )
-from tests.mocks.holder import HolderMock
+from tests.mocks.factories import OwcRespFlags, ReporterFactoryMock
 from tests.mocks.reporters import OwcRespMock
 
 _LIQUID_DENSITY = 0.8 * (1 - 20 / 100) + 1.1 * 20 / 100
@@ -122,26 +121,22 @@ class _OwcRespJob(NamedTuple):
     ctx: dict[str, Any]
     response: OwcRespResponse
     path: Path
-    holder: HolderDAO
+    reporters: ReporterFactoryMock
 
 
-class _SharedOwcRespHolder(HolderMock):
-    """Репортер ``owc_resp`` в одном экземпляре на хранителя.
+class _SharedOwcRespFactory(ReporterFactoryMock):
+    """Репортер ``owc_resp`` в одном экземпляре на фабрику.
 
-    Свойство базового хранителя при каждом обращении создаёт новый мок,
-    поэтому счётчик вызовов ``read_all`` держится на общем экземпляре.
+    Счётчик вызовов ``read_all`` держится на общем экземпляре.
     """
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._owc_resp_reporter: OwcRespMock | None = None
 
-    @property
-    def owc_resp_reporter(self) -> OwcRespMock:
+    def owc_resp(self) -> OwcRespMock:
         if self._owc_resp_reporter is None:
-            self._owc_resp_reporter = cast(
-                OwcRespMock, super().owc_resp_reporter
-            )
+            self._owc_resp_reporter = cast(OwcRespMock, super().owc_resp())
         return self._owc_resp_reporter
 
 
@@ -152,49 +147,33 @@ class _BrokenHistoryMock(WellTestHistoryReporter):
         raise RuntimeError("история ГДИС недоступна")
 
 
-class _BrokenHistoryHolder(HolderMock):
-    """Хранитель с падающей историей — для проверки fail-fast."""
+class _BrokenHistoryFactory(ReporterFactoryMock):
+    """Фабрика с падающей историей — для проверки fail-fast."""
 
-    @property
-    def well_test_history_reporter(self) -> WellTestHistoryReporter:
+    def well_test_history(self) -> WellTestHistoryReporter:
         return _BrokenHistoryMock(
-            history=super().db_local_well_test_reporter,
-            ofm=super().db_ofm_well_test_reporter,
+            history=super().local_well_test(),
+            ofm=super().ofm_well_test(),
         )
-
-
-def _ofm_local_dao(
-    holder: HolderDAO,
-) -> Callable[..., Any]:
-    """Контекст ``ofm_local_dao`` воркера с готовым хранителем."""
-
-    @asynccontextmanager
-    async def ctx_dao(**kwargs: Any) -> AsyncGenerator[HolderDAO, None]:
-        yield holder
-
-    return ctx_dao
 
 
 @pytest.fixture
 def owc_resp_job_factory(
-    pool_holder: HolderDAO,
+    pool: Any,
     process_pool: ProcessPoolManager,
     paths: Paths,
     tmp_path: Path,
 ) -> Callable[..., _OwcRespJob]:
-    """Собирает задачу, контекст воркера и путь отчёта ``owc_resp``.
-
-    Контекст повторяет ``startup`` воркера: поставщик путей с рабочим
-    каталогом ``data``, пул процессов и контекст OFM+локальной БД.
-    """
+    """Собирает задачу, контекст воркера и путь отчёта ``owc_resp``."""
 
     def build(
         task: TaskOwcResp,
-        holder: HolderDAO | None = None,
-        **holder_kwargs: Any,
+        reporters: ReporterFactoryMock | None = None,
+        **flags: Any,
     ) -> _OwcRespJob:
-        work_holder = holder or _SharedOwcRespHolder(
-            **{**pool_holder.kwargs, **holder_kwargs}
+        work_reporters = reporters or _SharedOwcRespFactory(
+            local_pool=pool,
+            owc_resp_flags=OwcRespFlags(**flags),
         )
         files_dir = tmp_path / "files"
         site_dir = tmp_path / "site"
@@ -219,13 +198,11 @@ def owc_resp_job_factory(
                 paths=provider,
                 pool=process_pool,
                 provider=None,  # type: ignore[arg-type]
-                local_dao=None,  # type: ignore[arg-type]
-                ofm_dao=None,  # type: ignore[arg-type]
-                ofm_local_dao=_ofm_local_dao(work_holder),
-                ofm_redis_dao=None,  # type: ignore[arg-type]
+                sources=None,  # type: ignore[arg-type]
+                reporters=work_reporters,
             ),
         )
-        return _OwcRespJob(ctx, response, path, work_holder)
+        return _OwcRespJob(ctx, response, path, work_reporters)
 
     return build
 
@@ -856,7 +833,7 @@ async def test_create_owc_resp_report(
     await create_owc_resp_report(job.response, job.ctx)
 
     # данные owc_resp загружены и пересчитаны ровно один раз
-    reporter = cast(OwcRespMock, job.holder.owc_resp_reporter)
+    reporter = cast(OwcRespMock, job.reporters.owc_resp())
     assert reporter.read_all_calls == 1
 
     # состав архива: «Сложное» добавляет rn_vega_template.xlsx
@@ -910,13 +887,13 @@ async def test_create_owc_resp_report(
 @pytest.mark.asyncio(scope="session")
 async def test_create_owc_resp_report_fails_fast(
     owc_resp_job_factory: Callable[..., _OwcRespJob],
-    pool_holder: HolderDAO,
+    pool: Any,
     request,
 ):
     """Ошибка истории ГДИС отменяет задачу — архив не создаётся."""
     task = request.getfixturevalue("task_owc_resp_static")
-    holder = _BrokenHistoryHolder(**pool_holder.kwargs)
-    job = owc_resp_job_factory(task, holder=holder)
+    reporters = _BrokenHistoryFactory(local_pool=pool)
+    job = owc_resp_job_factory(task, reporters=reporters)
 
     with pytest.raises(ExceptionGroup) as excinfo:
         await create_owc_resp_report(job.response, job.ctx)

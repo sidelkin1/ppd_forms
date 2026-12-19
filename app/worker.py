@@ -1,6 +1,5 @@
 import logging
 import os
-from contextlib import asynccontextmanager
 from typing import Any, cast
 
 import structlog
@@ -39,6 +38,7 @@ from app.infrastructure.log.main import configure_logging
 from app.infrastructure.provider import DbProvider
 from app.infrastructure.redis.config.main import get_redis_settings
 from app.infrastructure.redis.factory import create_pool as create_redis_pool
+from app.infrastructure.wiring import ReporterFactory, SourceFactory
 from app.initial_data import initialize_mapper
 
 load_dotenv()
@@ -78,10 +78,8 @@ async def startup(ctx: dict[str, Any]) -> None:
         paths=PathProvider(paths),
         pool=ProcessPoolManager(max_workers=app_config.max_workers),
         provider=provider,
-        local_dao=asynccontextmanager(provider.local_dao),
-        ofm_dao=asynccontextmanager(provider.ofm_dao),
-        ofm_local_dao=asynccontextmanager(provider.ofm_local_dao),
-        ofm_redis_dao=asynccontextmanager(provider.ofm_redis_dao),
+        sources=SourceFactory(),
+        reporters=ReporterFactory(local_pool=local_pool, ofm_pool=ofm_pool),
     )
     set_context(ctx, worker_ctx)
     await initialize_mapper(provider)

@@ -1,4 +1,5 @@
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from typing import cast
 
 from arq import ArqRedis
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.infrastructure.holder import HolderDAO
 from app.infrastructure.redis.factory import redismaker
+from app.infrastructure.wiring.exceptions import OfmUnavailableError
 
 
 class DbProvider:
@@ -25,6 +27,27 @@ class DbProvider:
         self.local_pool = local_pool
         self.ofm_pool = ofm_pool
         self.redis_pool = redis_pool
+
+    @asynccontextmanager
+    async def local_session(self) -> AsyncIterator[AsyncSession]:
+        if self.local_pool is None:
+            raise RuntimeError("Локальная БД недоступна")
+        async with self.local_pool() as session:
+            yield session
+
+    @contextmanager
+    def ofm_session(self) -> Iterator[Session]:
+        if self.ofm_pool is None:
+            raise OfmUnavailableError("OFM недоступен")
+        with self.ofm_pool() as session:
+            yield session
+
+    @asynccontextmanager
+    async def redis(self) -> AsyncIterator[ArqRedis]:
+        if self.redis_pool is None:
+            raise RuntimeError("Redis недоступен")
+        async with self.redis_pool() as client:
+            yield client
 
     async def local_dao(self, **kwargs) -> AsyncGenerator[HolderDAO, None]:
         async with self.local_pool() as session:

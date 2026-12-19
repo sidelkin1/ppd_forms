@@ -6,7 +6,12 @@ from .job_status import JobStatus
 from .load_mode import LoadMode
 from .loss_mode import LossMode
 from .report_name import ReportName
-from .table_name import ExcelTableName, OfmTableName, UtilsTableName
+from .table_name import (
+    ExcelTableName,
+    InitTable,
+    OfmTableName,
+    UtilsTableName,
+)
 from .task_id import TaskId
 from .uneft_assets import UneftAssets
 from .well_stock import WellStock

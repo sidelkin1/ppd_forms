@@ -1,20 +1,22 @@
-from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.paths import PathProvider
 from app.core.config.models.app import AppSettings
 from app.core.models.dto.jobs.job_stamp import JobStamp
 from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.files.config.models.csv import CsvSettings
-from app.infrastructure.holder import HolderDAO
 from app.infrastructure.provider import DbProvider
+from app.infrastructure.wiring import (
+    LoaderFactory,
+    ReporterFactory,
+    SourceFactory,
+)
 
 _CTX_KEY = "worker"
-
-DaoFactory = Callable[..., AbstractAsyncContextManager[HolderDAO]]
 
 
 def _require_value(value: str | None, name: str) -> str:
@@ -30,14 +32,15 @@ class WorkerContext:
     paths: PathProvider
     pool: ProcessPoolManager
     provider: DbProvider
-    local_dao: DaoFactory
-    ofm_dao: DaoFactory
-    ofm_local_dao: DaoFactory
-    ofm_redis_dao: DaoFactory
+    sources: SourceFactory
+    reporters: ReporterFactory
 
     @property
     def data_dir(self) -> Path:
         return self.paths.data_dir
+
+    def loaders(self, session: AsyncSession) -> LoaderFactory:
+        return LoaderFactory(session, self.sources)
 
     def result_dir(self, job: JobStamp) -> Path:
         user_id = _require_value(job.user_id, "user_id")

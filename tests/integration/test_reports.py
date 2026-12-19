@@ -20,6 +20,7 @@ from app.core.config.main import get_well_test_defaults
 from app.core.models.dto import JobStamp, OwcRespResponse, UneftFieldDB
 from app.core.models.enums import WellTest
 from app.core.services.entrypoints.arq import create_owc_resp_report
+from app.core.services.entrypoints.context import WorkerContext, set_context
 from app.core.services.reports import (
     fnv_report,
     inj_loss_report,
@@ -209,11 +210,21 @@ def owc_resp_job_factory(
         )
         response = OwcRespResponse(task=task, job=JobStamp(user_id="user"))
         path = provider.result_dir("user") / response.job.file_id
-        ctx: dict[str, Any] = {
-            "path_provider": provider,
-            "pool": process_pool,
-            "ofm_local_dao": _ofm_local_dao(work_holder),
-        }
+        ctx: dict[str, Any] = {}
+        set_context(
+            ctx,
+            WorkerContext(
+                app_config=None,  # type: ignore[arg-type]
+                csv_config=None,  # type: ignore[arg-type]
+                paths=provider,
+                pool=process_pool,
+                provider=None,  # type: ignore[arg-type]
+                local_dao=None,  # type: ignore[arg-type]
+                ofm_dao=None,  # type: ignore[arg-type]
+                ofm_local_dao=_ofm_local_dao(work_holder),
+                ofm_redis_dao=None,  # type: ignore[arg-type]
+            ),
+        )
         return _OwcRespJob(ctx, response, path, work_holder)
 
     return build

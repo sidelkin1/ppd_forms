@@ -1,13 +1,13 @@
 import logging
 from datetime import date
-from typing import Any, cast
+from typing import Any
 
 from arq import Retry
 from colorama import Fore
 from dateutil.relativedelta import relativedelta
 
+from app.core.services.entrypoints.context import get_context
 from app.infrastructure.db.dao.complex.loaders.ofm_loader import OfmLoader
-from app.infrastructure.holder import HolderDAO
 
 logger = logging.getLogger(__name__)
 
@@ -24,8 +24,8 @@ async def _refresh_table(
             extra={"date_from": date_from, "date_to": date_to},
         )
     try:
-        async with ctx["ofm_local_dao"]() as holder:
-            holder = cast(HolderDAO, holder)
+        wc = get_context(ctx)
+        async with wc.ofm_local_dao() as holder:
             dao_: OfmLoader = getattr(holder, dao)
             await dao_.refresh(date_from=date_from, date_to=date_to)
     except Exception as error:

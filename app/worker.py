@@ -18,6 +18,11 @@ from app.core.services.cron.refresh_table import (
     cron_refresh_opp,
 )
 from app.core.services.entrypoints.arq import registry
+from app.core.services.entrypoints.context import (
+    WorkerContext,
+    find_context,
+    set_context,
+)
 from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.db.config.main import (
     get_oracle_settings,
@@ -67,24 +72,26 @@ async def startup(ctx: dict[str, Any]) -> None:
     )
     paths = Paths()
     app_config = get_app_settings()
-    ctx["app_config"] = app_config
-    ctx["csv_config"] = get_csv_settings()
-    ctx["provider"] = provider
-    ctx["path_provider"] = PathProvider(paths)
-    ctx["pool"] = ProcessPoolManager(max_workers=app_config.max_workers)
-    ctx["local_dao"] = asynccontextmanager(provider.local_dao)
-    ctx["ofm_dao"] = asynccontextmanager(provider.ofm_dao)
-    ctx["ofm_local_dao"] = asynccontextmanager(provider.ofm_local_dao)
-    ctx["ofm_redis_dao"] = asynccontextmanager(provider.ofm_redis_dao)
+    worker_ctx = WorkerContext(
+        app_config=app_config,
+        csv_config=get_csv_settings(),
+        paths=PathProvider(paths),
+        pool=ProcessPoolManager(max_workers=app_config.max_workers),
+        provider=provider,
+        local_dao=asynccontextmanager(provider.local_dao),
+        ofm_dao=asynccontextmanager(provider.ofm_dao),
+        ofm_local_dao=asynccontextmanager(provider.ofm_local_dao),
+        ofm_redis_dao=asynccontextmanager(provider.ofm_redis_dao),
+    )
+    set_context(ctx, worker_ctx)
     await initialize_mapper(provider)
     logger.info("worker prepared")
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
-    if pool := cast(ProcessPoolManager, ctx.get("pool")):
-        pool.close()
-    if provider := cast(DbProvider, ctx.get("provider")):
-        await provider.dispose()
+    if worker_ctx := find_context(ctx):
+        worker_ctx.pool.close()
+        await worker_ctx.provider.dispose()
     logger.info("worker closed")
 
 

@@ -1,8 +1,6 @@
-from typing import Any, cast
+from typing import Any
 
-from app.common.paths import PathProvider
 from app.core.config.main import get_mmb_settings, get_well_test_defaults
-from app.core.config.models.app import AppSettings
 from app.core.models.dto import (
     CompensationResponse,
     DatabaseResponse,
@@ -27,6 +25,7 @@ from app.core.models.dto import (
     WellsResponse,
     WellTestResponse,
 )
+from app.core.services.entrypoints.context import get_context
 from app.core.services.entrypoints.registry import WorkRegistry
 from app.core.services.reports import (
     compensation_report,
@@ -45,9 +44,7 @@ from app.core.services.reports import (
 )
 from app.core.services.uneft import uneft_fields, uneft_reservoirs, uneft_wells
 from app.core.utils.concurrency_limit import concurrency_limit
-from app.infrastructure.files.config.models.csv import CsvSettings
 from app.infrastructure.holder import HolderDAO
-from app.infrastructure.provider import DbProvider
 from app.initial_data import initialize_mapper
 
 registry = WorkRegistry()
@@ -55,67 +52,53 @@ registry = WorkRegistry()
 
 @registry.add("excel:ns_ppd:refresh")
 async def refresh_ns_ppd(response: ExcelResponse, ctx: dict[str, Any]) -> None:
-    app_config: AppSettings = ctx["app_config"]
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    path = path_provider.upload_dir(user_id) / response.task.file
-    async with ctx["local_dao"](
-        file_path=path, delimiter=app_config.delimiter
+    wc = get_context(ctx)
+    path = wc.upload(response.job, response.task.file)
+    async with wc.local_dao(
+        file_path=path, delimiter=wc.app_config.delimiter
     ) as holder:
-        holder = cast(HolderDAO, holder)
         await holder.new_strategy_inj_loader.refresh()
 
 
 @registry.add("excel:ns_ppd:reload")
 async def reload_ns_ppd(response: ExcelResponse, ctx: dict[str, Any]) -> None:
-    app_config: AppSettings = ctx["app_config"]
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    path = path_provider.upload_dir(user_id) / response.task.file
-    async with ctx["local_dao"](
-        file_path=path, delimiter=app_config.delimiter
+    wc = get_context(ctx)
+    path = wc.upload(response.job, response.task.file)
+    async with wc.local_dao(
+        file_path=path, delimiter=wc.app_config.delimiter
     ) as holder:
-        holder = cast(HolderDAO, holder)
         await holder.new_strategy_inj_loader.reload()
 
 
 @registry.add("excel:ns_oil:refresh")
 async def refresh_ns_oil(response: ExcelResponse, ctx: dict[str, Any]) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    path = path_provider.upload_dir(user_id) / response.task.file
-    async with ctx["local_dao"](file_path=path) as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    path = wc.upload(response.job, response.task.file)
+    async with wc.local_dao(file_path=path) as holder:
         await holder.new_strategy_oil_loader.refresh()
 
 
 @registry.add("excel:ns_oil:reload")
 async def reload_ns_oil(response: ExcelResponse, ctx: dict[str, Any]) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    path = path_provider.upload_dir(user_id) / response.task.file
-    async with ctx["local_dao"](file_path=path) as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    path = wc.upload(response.job, response.task.file)
+    async with wc.local_dao(file_path=path) as holder:
         await holder.new_strategy_oil_loader.reload()
 
 
 @registry.add("excel:inj_db:refresh")
 async def refresh_inj_db(response: ExcelResponse, ctx: dict[str, Any]) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    path = path_provider.upload_dir(user_id) / response.task.file
-    async with ctx["local_dao"](file_path=path) as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    path = wc.upload(response.job, response.task.file)
+    async with wc.local_dao(file_path=path) as holder:
         await holder.inj_well_database_loader.refresh()
 
 
 @registry.add("excel:inj_db:reload")
 async def reload_inj_db(response: ExcelResponse, ctx: dict[str, Any]) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    path = path_provider.upload_dir(user_id) / response.task.file
-    async with ctx["local_dao"](file_path=path) as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    path = wc.upload(response.job, response.task.file)
+    async with wc.local_dao(file_path=path) as holder:
         await holder.inj_well_database_loader.reload()
 
 
@@ -123,48 +106,40 @@ async def reload_inj_db(response: ExcelResponse, ctx: dict[str, Any]) -> None:
 async def refresh_neighbs(
     response: ExcelResponse, ctx: dict[str, Any]
 ) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    path = path_provider.upload_dir(user_id) / response.task.file
-    async with ctx["local_dao"](file_path=path) as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    path = wc.upload(response.job, response.task.file)
+    async with wc.local_dao(file_path=path) as holder:
         await holder.neighborhood_loader.refresh()
 
 
 @registry.add("excel:neighbs:reload")
 async def reload_neighbs(response: ExcelResponse, ctx: dict[str, Any]) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    path = path_provider.upload_dir(user_id) / response.task.file
-    async with ctx["local_dao"](file_path=path) as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    path = wc.upload(response.job, response.task.file)
+    async with wc.local_dao(file_path=path) as holder:
         await holder.neighborhood_loader.reload()
 
 
 @registry.add("excel:gdis:refresh")
 async def refresh_gdis(response: ExcelResponse, ctx: dict[str, Any]) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    path = path_provider.upload_dir(user_id) / response.task.file
-    async with ctx["local_dao"](file_path=path) as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    path = wc.upload(response.job, response.task.file)
+    async with wc.local_dao(file_path=path) as holder:
         await holder.well_test_loader.refresh()
 
 
 @registry.add("excel:gdis:reload")
 async def reload_gdis(response: ExcelResponse, ctx: dict[str, Any]) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    path = path_provider.upload_dir(user_id) / response.task.file
-    async with ctx["local_dao"](file_path=path) as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    path = wc.upload(response.job, response.task.file)
+    async with wc.local_dao(file_path=path) as holder:
         await holder.well_test_loader.reload()
 
 
 @registry.add("database:report:refresh")
 async def refresh_mer(response: DatabaseResponse, ctx: dict[str, Any]) -> None:
-    async with ctx["ofm_local_dao"]() as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    async with wc.ofm_local_dao() as holder:
         await holder.monthly_report_loader.refresh(
             date_from=response.task.date_from,
             date_to=response.task.date_to,
@@ -173,8 +148,8 @@ async def refresh_mer(response: DatabaseResponse, ctx: dict[str, Any]) -> None:
 
 @registry.add("database:report:reload")
 async def reload_mer(response: DatabaseResponse, ctx: dict[str, Any]) -> None:
-    async with ctx["ofm_local_dao"]() as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    async with wc.ofm_local_dao() as holder:
         await holder.monthly_report_loader.reload(
             date_from=response.task.date_from,
             date_to=response.task.date_to,
@@ -183,8 +158,8 @@ async def reload_mer(response: DatabaseResponse, ctx: dict[str, Any]) -> None:
 
 @registry.add("database:profile:refresh")
 async def refresh_opp(response: DatabaseResponse, ctx: dict[str, Any]) -> None:
-    async with ctx["ofm_local_dao"]() as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    async with wc.ofm_local_dao() as holder:
         await holder.well_profile_loader.refresh(
             date_from=response.task.date_from,
             date_to=response.task.date_to,
@@ -195,19 +170,15 @@ async def refresh_opp(response: DatabaseResponse, ctx: dict[str, Any]) -> None:
 async def create_profile_report(
     response: ProfileResponse, ctx: dict[str, Any]
 ) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    file_id = cast(str, response.job.file_id)
-    app_config: AppSettings = ctx["app_config"]
-    async with ctx["local_dao"]() as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    async with wc.local_dao() as holder:
         await profile_report(
-            path_provider.dir_path(user_id, file_id),
+            wc.result_dir(response.job),
             response.task.date_from,
             response.task.date_to,
             holder.well_profile_reporter,
-            ctx["pool"],
-            app_config.delimiter,
+            wc.pool,
+            wc.app_config.delimiter,
         )
 
 
@@ -215,20 +186,16 @@ async def create_profile_report(
 async def create_first_rate_inj_loss_report(
     response: InjLossResponse, ctx: dict[str, Any]
 ) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    file_id = cast(str, response.job.file_id)
-    app_config: AppSettings = ctx["app_config"]
-    async with ctx["local_dao"]() as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    async with wc.local_dao() as holder:
         await inj_loss_report(
-            path_provider.dir_path(user_id, file_id),
+            wc.result_dir(response.job),
             response.task.date_from,
             response.task.date_to,
             response.task.neighbs_from_ns_ppd,
             holder.first_rate_inj_loss_reporter,
-            ctx["pool"],
-            app_config.delimiter,
+            wc.pool,
+            wc.app_config.delimiter,
         )
 
 
@@ -236,20 +203,16 @@ async def create_first_rate_inj_loss_report(
 async def create_max_rate_inj_loss_report(
     response: InjLossResponse, ctx: dict[str, Any]
 ) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    file_id = cast(str, response.job.file_id)
-    app_config: AppSettings = ctx["app_config"]
-    async with ctx["local_dao"]() as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    async with wc.local_dao() as holder:
         await inj_loss_report(
-            path_provider.dir_path(user_id, file_id),
+            wc.result_dir(response.job),
             response.task.date_from,
             response.task.date_to,
             response.task.neighbs_from_ns_ppd,
             holder.max_rate_inj_loss_reporter,
-            ctx["pool"],
-            app_config.delimiter,
+            wc.pool,
+            wc.app_config.delimiter,
         )
 
 
@@ -257,17 +220,14 @@ async def create_max_rate_inj_loss_report(
 async def create_first_rate_oil_loss_report(
     response: OilLossResponse, ctx: dict[str, Any]
 ) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    file_id = cast(str, response.job.file_id)
-    async with ctx["local_dao"]() as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    async with wc.local_dao() as holder:
         await oil_loss_report(
-            path_provider.dir_path(user_id, file_id),
+            wc.result_dir(response.job),
             response.task.date_from,
             response.task.date_to,
             holder.first_rate_oil_loss_reporter,
-            ctx["pool"],
+            wc.pool,
         )
 
 
@@ -275,17 +235,14 @@ async def create_first_rate_oil_loss_report(
 async def create_max_rate_oil_loss_report(
     response: OilLossResponse, ctx: dict[str, Any]
 ) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    file_id = cast(str, response.job.file_id)
-    async with ctx["local_dao"]() as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    async with wc.local_dao() as holder:
         await oil_loss_report(
-            path_provider.dir_path(user_id, file_id),
+            wc.result_dir(response.job),
             response.task.date_from,
             response.task.date_to,
             holder.max_rate_oil_loss_reporter,
-            ctx["pool"],
+            wc.pool,
         )
 
 
@@ -293,17 +250,14 @@ async def create_max_rate_oil_loss_report(
 async def create_opp_per_year_report(
     response: OppPerYearResponse, ctx: dict[str, Any]
 ) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    file_id = cast(str, response.job.file_id)
-    async with ctx["ofm_dao"]() as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    async with wc.ofm_dao() as holder:
         await opp_per_year_report(
-            path_provider.dir_path(user_id, file_id),
+            wc.result_dir(response.job),
             response.task.date_from,
             response.task.date_to,
             holder.opp_per_year_reporter,
-            ctx["pool"],
+            wc.pool,
         )
 
 
@@ -311,17 +265,11 @@ async def create_opp_per_year_report(
 async def create_matrix_report(
     response: MatrixResponse, ctx: dict[str, Any]
 ) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    file_id = cast(str, response.job.file_id)
-    app_config: AppSettings = ctx["app_config"]
-    path = path_provider.upload_dir(user_id)
-    async with ctx["local_dao"](
-        path=path, wells=response.task.wells
-    ) as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    path = wc.upload_dir(response.job)
+    async with wc.local_dao(path=path, wells=response.task.wells) as holder:
         await matrix_report(
-            path_provider.dir_path(user_id, file_id),
+            wc.result_dir(response.job),
             response.task.date_from,
             response.task.date_to,
             response.task.base_period,
@@ -329,8 +277,8 @@ async def create_matrix_report(
             response.task.excludes,
             response.task.on_date,
             holder.matrix_reporter,
-            ctx["pool"],
-            app_config.delimiter,
+            wc.pool,
+            wc.app_config.delimiter,
         )
 
 
@@ -338,22 +286,19 @@ async def create_matrix_report(
 async def create_isobar_report(
     response: IsobarResponse, ctx: dict[str, Any]
 ) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    file_id = cast(str, response.job.file_id)
-    template = path_provider.upload_dir(user_id) / response.task.file
+    wc = get_context(ctx)
+    template = wc.upload(response.job, response.task.file)
     if not template.exists():
         raise FileNotFoundError(f"Файл {response.task.file} не найден")
-    async with ctx["ofm_local_dao"](path=template) as holder:
-        holder = cast(HolderDAO, holder)
+    async with wc.ofm_local_dao(path=template) as holder:
         await isobar_report(
-            path_provider.dir_path(user_id, file_id),
+            wc.result_dir(response.job),
             template,
             response.task.previous_date,
             response.task.on_date,
             response.task.stock_date,
             holder.isobar_reporter,
-            ctx["pool"],
+            wc.pool,
         )
 
 
@@ -361,17 +306,13 @@ async def create_isobar_report(
 async def create_fnv_report(
     response: FnvResponse, ctx: dict[str, Any]
 ) -> None:
-    app_config: AppSettings = ctx["app_config"]
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    file_id = cast(str, response.job.file_id)
+    wc = get_context(ctx)
     # лимит держим до открытия сессии OFM: arq тянет до 10 задач сразу,
     # ждущие лимит не должны занимать соединения с Oracle
-    limit = concurrency_limit("fnv", app_config.fnv_concurrency)
-    async with limit, ctx["ofm_dao"]() as holder:
-        holder = cast(HolderDAO, holder)
+    limit = concurrency_limit("fnv", wc.app_config.fnv_concurrency)
+    async with limit, wc.ofm_dao() as holder:
         await fnv_report(
-            path_provider.dir_path(user_id, file_id),
+            wc.result_dir(response.job),
             response.task.field,
             response.task.min_radius,
             response.task.alternative,
@@ -383,20 +324,17 @@ async def create_fnv_report(
 async def create_matbal_report(
     response: MatbalResponse, ctx: dict[str, Any]
 ) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    file_id = cast(str, response.job.file_id)
-    async with ctx["ofm_dao"]() as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    async with wc.ofm_dao() as holder:
         await matbal_report(
-            path_provider.dir_path(user_id, file_id),
-            path_provider.data_dir / "matbal_template.xlsm",
+            wc.result_dir(response.job),
+            wc.data_dir / "matbal_template.xlsm",
             response.task.field,
             response.task.reservoirs,
             response.task.wells,
             response.task.alternative,
             holder.matbal_reporter,
-            ctx["pool"],
+            wc.pool,
         )
 
 
@@ -404,19 +342,16 @@ async def create_matbal_report(
 async def create_prolong_report(
     response: ProlongResponse, ctx: dict[str, Any]
 ) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    file_id = cast(str, response.job.file_id)
-    path = path_provider.upload_dir(user_id)
+    wc = get_context(ctx)
+    path = wc.upload_dir(response.job)
     holder = HolderDAO(file_path=path / response.task.expected)
-    csv_config: CsvSettings = ctx["csv_config"]
     await prolong_report(
-        path_provider.dir_path(user_id, file_id),
+        wc.result_dir(response.job),
         holder.excel_prolong_expected,
         path / response.task.actual,
         response.task.interpolations,
-        ctx["pool"],
-        csv_config,
+        wc.pool,
+        wc.csv_config,
     )
 
 
@@ -424,22 +359,17 @@ async def create_prolong_report(
 async def create_mmb_report(
     response: MmbResponse, ctx: dict[str, Any]
 ) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    file_id = cast(str, response.job.file_id)
-    path = path_provider.upload_dir(user_id) / response.task.file
-    app_config: AppSettings = ctx["app_config"]
-    csv_config: CsvSettings = ctx["csv_config"]
+    wc = get_context(ctx)
+    path = wc.upload(response.job, response.task.file)
     mmb_config = get_mmb_settings()
-    async with ctx["ofm_dao"](path=path) as holder:
-        holder = cast(HolderDAO, holder)
+    async with wc.ofm_dao(path=path) as holder:
         await mmb_report(
-            path_provider.dir_path(user_id, file_id),
+            wc.result_dir(response.job),
             response.task.alternative,
             holder.mmb_reporter,
-            ctx["pool"],
-            app_config.delimiter,
-            csv_config,
+            wc.pool,
+            wc.app_config.delimiter,
+            wc.csv_config,
             mmb_config,
         )
 
@@ -448,13 +378,10 @@ async def create_mmb_report(
 async def create_compensation_report(
     response: CompensationResponse, ctx: dict[str, Any]
 ) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    file_id = cast(str, response.job.file_id)
-    async with ctx["ofm_dao"]() as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    async with wc.ofm_dao() as holder:
         await compensation_report(
-            path_provider.dir_path(user_id, file_id),
+            wc.result_dir(response.job),
             response.task.on_date,
             holder.compensation_reporter,
         )
@@ -464,23 +391,19 @@ async def create_compensation_report(
 async def create_well_test_report(
     response: WellTestResponse, ctx: dict[str, Any]
 ) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    file_id = cast(str, response.job.file_id)
-    path = path_provider.upload_dir(user_id) / response.task.file
-    app_config: AppSettings = ctx["app_config"]
-    async with ctx["ofm_local_dao"](
-        path=path, delimiter=app_config.delimiter
+    wc = get_context(ctx)
+    path = wc.upload(response.job, response.task.file)
+    async with wc.ofm_local_dao(
+        path=path, delimiter=wc.app_config.delimiter
     ) as holder:
-        holder = cast(HolderDAO, holder)
         await well_test_report(
-            path_provider.dir_path(user_id, file_id),
-            path_provider.data_dir / "well_test_template.xlsx",
+            wc.result_dir(response.job),
+            wc.data_dir / "well_test_template.xlsx",
             response.task.gtm_period,
             response.task.gdis_period,
             response.task.radius,
             holder.well_test_reporter,
-            ctx["pool"],
+            wc.pool,
         )
 
 
@@ -493,15 +416,12 @@ async def create_owc_resp_report(
     Все файлы отчёта, включая ``well_test_template.xlsx``, формируются
     сервисом ``owc_resp_report`` и упаковываются там же в один архив.
     """
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    file_id = cast(str, response.job.file_id)
+    wc = get_context(ctx)
     defaults = get_well_test_defaults()
-    data_dir = path_provider.data_dir
-    async with ctx["ofm_local_dao"]() as holder:
-        holder = cast(HolderDAO, holder)
+    data_dir = wc.data_dir
+    async with wc.ofm_local_dao() as holder:
         await owc_resp_report(
-            path_provider.dir_path(user_id, file_id),
+            wc.result_dir(response.job),
             data_dir / "owc_resp_template.xlsx",
             data_dir / "analytics_template.xlsx",
             data_dir / "rn_vega_template.xlsx",
@@ -518,7 +438,7 @@ async def create_owc_resp_report(
             defaults.radius,
             holder.owc_resp_reporter,
             holder.well_test_history_reporter,
-            ctx["pool"],
+            wc.pool,
         )
 
 
@@ -526,9 +446,8 @@ async def create_owc_resp_report(
 async def get_fields(
     response: FieldsResponse, ctx: dict[str, Any]
 ) -> UneftFieldDB | list[UneftFieldDB] | None:
-    app_config: AppSettings = ctx["app_config"]
-    async with ctx["ofm_redis_dao"](expires=app_config.keep_result) as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    async with wc.ofm_redis_dao(expires=wc.app_config.keep_result) as holder:
         results = await uneft_fields(
             response.task.stock, response.task.field_id, holder.uneft
         )
@@ -539,9 +458,8 @@ async def get_fields(
 async def get_reservoirs(
     response: ReservoirsResponse, ctx: dict[str, Any]
 ) -> list[UneftReservoirDB]:
-    app_config: AppSettings = ctx["app_config"]
-    async with ctx["ofm_redis_dao"](expires=app_config.keep_result) as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    async with wc.ofm_redis_dao(expires=wc.app_config.keep_result) as holder:
         results = await uneft_reservoirs(response.task.field_id, holder.uneft)
     return results
 
@@ -550,9 +468,8 @@ async def get_reservoirs(
 async def get_wells(
     response: WellsResponse, ctx: dict[str, Any]
 ) -> list[UneftWellDB]:
-    app_config: AppSettings = ctx["app_config"]
-    async with ctx["ofm_redis_dao"](expires=app_config.keep_result) as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    async with wc.ofm_redis_dao(expires=wc.app_config.keep_result) as holder:
         results = await uneft_wells(
             response.task.stock, response.task.field_id, holder.uneft
         )
@@ -594,12 +511,9 @@ async def load_gtm_replace(
 async def _load_replace(
     response: UtilsResponse, ctx: dict[str, Any], loader: str
 ) -> None:
-    path_provider: PathProvider = ctx["path_provider"]
-    user_id = cast(str, response.job.user_id)
-    path = path_provider.upload_dir(user_id) / response.task.file
-    async with ctx["local_dao"](file_path=path) as holder:
-        holder = cast(HolderDAO, holder)
+    wc = get_context(ctx)
+    path = wc.upload(response.job, response.task.file)
+    async with wc.local_dao(file_path=path) as holder:
         replacer = getattr(holder, loader)
         await getattr(replacer, response.task.mode)()
-    provider = cast(DbProvider, ctx["provider"])
-    await initialize_mapper(provider)
+    await initialize_mapper(wc.provider)

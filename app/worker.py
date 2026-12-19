@@ -16,12 +16,12 @@ from app.core.services.cron.refresh_table import (
     cron_refresh_mer,
     cron_refresh_opp,
 )
-from app.core.services.entrypoints.arq import registry
 from app.core.services.entrypoints.context import (
     WorkerContext,
     find_context,
     set_context,
 )
+from app.core.services.entrypoints.handlers import registry
 from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.db.config.main import (
     get_oracle_settings,

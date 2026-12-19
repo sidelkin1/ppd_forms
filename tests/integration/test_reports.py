@@ -29,8 +29,10 @@ from app.core.models.dto import (
     UneftFieldDB,
 )
 from app.core.models.enums import LossMode, ReportName, WellTest
-from app.core.services.entrypoints.arq import create_owc_resp_report
 from app.core.services.entrypoints.context import WorkerContext, set_context
+from app.core.services.entrypoints.handlers.reports import (
+    create_owc_resp_report,
+)
 from app.core.services.reports import (
     fnv_report,
     inj_loss_report,

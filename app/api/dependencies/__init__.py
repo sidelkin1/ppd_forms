@@ -13,7 +13,7 @@ from .auth import (
     get_current_user,
     get_current_user_or_none,
 )
-from .db import DbProvider, dao_provider
+from .db import SessionProvider, session_provider
 from .job import create_job_stamp, get_new_job
 from .pagination import PageSize, get_pagination_params
 from .path import PathProvider, get_path_provider
@@ -29,7 +29,7 @@ def setup(
     auth_config: AuthSettings,
     paths: Paths,
 ) -> None:
-    app.dependency_overrides[dao_provider] = DbProvider(pool).dao
+    app.dependency_overrides[session_provider] = SessionProvider(pool).session
     app.dependency_overrides[redis_provider] = RedisProvider(
         pool=redis,
         expires=app_config.keep_result,

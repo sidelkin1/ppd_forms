@@ -1,40 +1,52 @@
-import pytest
+from pathlib import Path
+from typing import Any
 
-from app.infrastructure.db.dao.complex.loaders import BaseLoader
-from app.infrastructure.db.dao.local import MainTableDAO
-from app.infrastructure.holder import HolderDAO
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.models.enums import ExcelTableName, OfmTableName
+from app.infrastructure.db.dao import local
+from app.infrastructure.wiring import LoaderFactory
 
 
 @pytest.mark.parametrize(
-    "dao,loader,init_count",
+    ("table", "dao_cls", "init_count"),
     [
-        ("local_new_strategy_inj", "new_strategy_inj_loader", 2),
-        ("local_new_strategy_oil", "new_strategy_oil_loader", 3),
-        ("local_inj_well_database", "inj_well_database_loader", 2),
-        ("local_neighborhood", "neighborhood_loader", 4),
-        ("local_well_profile", "well_profile_loader", 7),
-        ("local_monthly_report", "monthly_report_loader", 23),
+        (ExcelTableName.ns_ppd, local.NewStrategyInjDAO, 2),
+        (ExcelTableName.ns_oil, local.NewStrategyOilDAO, 3),
+        (ExcelTableName.inj_db, local.InjWellDatabaseDAO, 2),
+        (ExcelTableName.neighbs, local.NeighborhoodDAO, 4),
+        (OfmTableName.profile, local.WellProfileDAO, 7),
+        (OfmTableName.report, local.MonthlyReportDAO, 23),
     ],
 )
 @pytest.mark.asyncio(scope="session")
 async def test_loads(
-    holder: HolderDAO, dao: str, loader: str, init_count: int
+    session: AsyncSession,
+    loaders: LoaderFactory,
+    table: ExcelTableName | OfmTableName,
+    dao_cls: type[local.MainTableDAO[Any, Any]],
+    init_count: int,
 ):
     try:
-        dao_: MainTableDAO = getattr(holder, dao)
-        loader_: BaseLoader = getattr(holder, loader)
-        objs = await dao_.get_all()
-        count = await dao_.count()
+        dao = dao_cls(session)
+        loader: Any = (
+            loaders.excel(table, Path("dummy.xlsx"), ",")
+            if isinstance(table, ExcelTableName)
+            else loaders.ofm(table, None)  # type: ignore[arg-type]
+        )
+        objs = await dao.get_all()
+        count = await dao.count()
         assert count == init_count
-        await loader_.refresh()
-        count = await dao_.count()
+        await loader.refresh()
+        count = await dao.count()
         assert count == init_count + 1
-        await loader_.reload()
-        count = await dao_.count()
+        await loader.reload()
+        count = await dao.count()
         assert count == 1
-        await dao_.reload(objs)
-        await dao_.commit()
-        count = await dao_.count()
+        await dao.reload(objs)
+        await dao.commit()
+        count = await dao.count()
         assert count == init_count
     except NotImplementedError:
         pytest.skip("Not implemented")

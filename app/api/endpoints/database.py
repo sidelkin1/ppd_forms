@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, status
 
 from app.api.dependencies.auth import UserDep
-from app.api.dependencies.db import HolderDep
+from app.api.dependencies.db import SessionDep
 from app.api.dependencies.job import NewJobDep
 from app.api.dependencies.redis import RedisDep
 from app.core.models.dto import DatabaseResponse, TaskDatabase
@@ -46,6 +46,6 @@ async def load_database(
 
 
 @router.get("/{table}", response_model=dict)
-async def get_dates(table: OfmTableName, holder: HolderDep, user: UserDep):
-    min_date, max_date = await date_range(table, holder)
+async def get_dates(table: OfmTableName, session: SessionDep, user: UserDep):
+    min_date, max_date = await date_range(table, session)
     return {"min_date": min_date, "max_date": max_date}

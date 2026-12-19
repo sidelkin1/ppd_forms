@@ -22,47 +22,47 @@ from testcontainers.redis import RedisContainer
 from app.common.config.models.paths import Paths
 from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.db.config.models.local import PostgresSettings
-from app.infrastructure.holder import HolderDAO
 from app.infrastructure.provider import DbProvider
 from app.infrastructure.redis.config.main import RedisSettings
+from app.infrastructure.wiring import LoaderFactory, SourceFactory
 from app.initial_data import (
     initialize_all,
     initialize_mapper,
     initialize_replace,
 )
-from tests.mocks.holder import HolderMock
+from tests.mocks.factories import (
+    OwcRespFlags,
+    ReporterFactoryMock,
+    SourceFactoryMock,
+)
 
 logger = logging.getLogger(__name__)
 
 
-@pytest_asyncio.fixture
-async def holder(session: AsyncSession) -> HolderDAO:
-    return HolderMock(
-        local_session=session,
-        file_path=None,
-        ofm_session=None,
-        ofm_pool=None,
-        path=None,
-        wells=None,
-    )
-
-
-@pytest_asyncio.fixture(scope="session")
-async def pool_holder(pool: sessionmaker) -> HolderDAO:
-    return HolderMock(
-        local_pool=pool,
-        file_path=None,
-        ofm_session=None,
-        ofm_pool=None,
-        path=None,
-        wells=None,
-    )
+@pytest.fixture(scope="session")
+def sources() -> SourceFactory:
+    return SourceFactoryMock()
 
 
 @pytest.fixture
-def holder_factory(pool_holder: HolderDAO) -> Callable[..., HolderDAO]:
-    def build(**kwargs) -> HolderDAO:
-        return HolderMock(**{**pool_holder.kwargs, **kwargs})
+def loaders(session: AsyncSession, sources: SourceFactory) -> LoaderFactory:
+    return LoaderFactory(session, sources)
+
+
+@pytest.fixture(scope="session")
+def reporters(pool: sessionmaker) -> ReporterFactoryMock:
+    return ReporterFactoryMock(local_pool=pool)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def reporters_factory(
+    pool: sessionmaker,
+) -> Callable[..., ReporterFactoryMock]:
+    def build(**flags) -> ReporterFactoryMock:
+        return ReporterFactoryMock(
+            local_pool=pool,  # type: ignore[arg-type]
+            owc_resp_flags=OwcRespFlags(**flags),
+        )
 
     return build
 

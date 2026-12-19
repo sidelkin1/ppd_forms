@@ -11,7 +11,7 @@ from app.core.models.dto import (
     TaskBase,
 )
 from app.core.services.uneft import uneft_fields, uneft_reservoirs
-from app.infrastructure.holder import HolderDAO
+from tests.mocks.factories import SourceFactoryMock
 
 
 @pytest.fixture
@@ -51,7 +51,9 @@ def work_long() -> Function:
 
 
 @pytest.fixture
-def work_uneft(holder: HolderDAO) -> Function:
+def work_uneft() -> Function:
+    dao = SourceFactoryMock().uneft(None, None, None)  # type: ignore[arg-type]
+
     async def perform_work(
         ctx: dict[str, Any],
         response: FieldsResponse | ReservoirsResponse,
@@ -61,13 +63,11 @@ def work_uneft(holder: HolderDAO) -> Function:
             case "uneft:fields":
                 response = cast(FieldsResponse, response)
                 return await uneft_fields(
-                    response.task.stock, response.task.field_id, holder.uneft
+                    response.task.stock, response.task.field_id, dao
                 )
             case "uneft:reservoirs":
                 response = cast(ReservoirsResponse, response)
-                return await uneft_reservoirs(
-                    response.task.field_id, holder.uneft
-                )
+                return await uneft_reservoirs(response.task.field_id, dao)
         raise ValueError("Unknown job!")
 
     return func(perform_work, name="perform_work")

@@ -71,7 +71,6 @@ from app.infrastructure.db.dao.complex.reporters import (
 from app.infrastructure.db.dao.sql.reporters.querysets import (
     isobar as isobar_querysets,
 )
-from app.infrastructure.holder import HolderDAO
 from tests.fixtures.task_fixtures import (  # noqa
     TaskOwcResp,
     task_owc_resp_complex,
@@ -233,7 +232,7 @@ def owc_resp_job_factory(
 
 @pytest.fixture
 def owc_resp_runner(
-    holder_factory: Callable[..., HolderDAO],
+    reporters_factory: Callable[..., ReporterFactoryMock],
     process_pool: ProcessPoolManager,
     paths: Paths,
     tmp_path: Path,
@@ -241,15 +240,15 @@ def owc_resp_runner(
     """Запускает отчёт ``owc_resp`` и возвращает папку с результатами.
 
     Сценарии отсутствующих параметров различаются только флагами
-    ``holder_factory`` — шаблоны и аргументы вызова у них общие.
+    ``reporters_factory`` — шаблоны и аргументы вызова у них общие.
     """
 
-    async def run(task: TaskOwcResp, **holder_kwargs: Any) -> Path:
+    async def run(task: TaskOwcResp, **flags: Any) -> Path:
         path = tmp_path / "owc_resp"
         path.mkdir()
         data_dir = paths.base_dir / "data"
         defaults = get_well_test_defaults()
-        holder = holder_factory(**holder_kwargs)
+        reporters = reporters_factory(**flags)
         await owc_resp_report(
             task,
             path,
@@ -259,10 +258,10 @@ def owc_resp_runner(
                     analytics=data_dir / "analytics_template.xlsx",
                     rn_vega=data_dir / "rn_vega_template.xlsx",
                 ),
-                dao=holder.owc_resp_reporter,
+                dao=reporters.owc_resp(),
                 well_test=WellTestDeps(
                     template=data_dir / "well_test_template.xlsx",
-                    dao=holder.well_test_history_reporter,
+                    dao=reporters.well_test_history(),
                     pool=process_pool,
                 ),
                 well_test_settings=WellTestSettings.from_defaults(defaults),
@@ -323,7 +322,7 @@ def owc_resp_runner(
 )
 @pytest.mark.asyncio(scope="session")
 async def test_reports(
-    pool_holder: HolderDAO,
+    reporters: ReporterFactoryMock,
     process_pool: ProcessPoolManager,
     tmp_path: Path,
     dao: str,
@@ -334,8 +333,8 @@ async def test_reports(
 ):
     date_from = date(2000, 1, 1)
     date_to = date(2001, 1, 1)
-    dao_: Any = getattr(pool_holder, dao)
     if dao == "matrix_reporter":
+        dao_: Any = reporters.matrix(tmp_path, None)
         task: Any = TaskMatrix(
             name=ReportName.matrix,
             date_from=date_from,
@@ -352,6 +351,7 @@ async def test_reports(
             MatrixDeps(dao=dao_, pool=process_pool, delimiter=","),
         )
     elif dao == "opp_per_year_reporter":
+        dao_ = reporters.opp_per_year()
         task = TaskOppPerYear(
             name=ReportName.opp_per_year,
             date_from=date_from,
@@ -369,6 +369,7 @@ async def test_reports(
             if dao.startswith("first_")
             else LossMode.max_rate
         )
+        dao_ = reporters.oil_loss(mode)
         task = TaskOilLoss(
             name=ReportName.oil_loss,
             mode=mode,
@@ -385,6 +386,7 @@ async def test_reports(
             if dao.startswith("first_")
             else LossMode.max_rate
         )
+        dao_ = reporters.inj_loss(mode)
         task = TaskInjLoss(
             name=ReportName.inj_loss,
             mode=mode,
@@ -398,6 +400,7 @@ async def test_reports(
             InjLossDeps(dao=dao_, pool=process_pool, delimiter=","),
         )
     else:
+        dao_ = reporters.profile()
         task = TaskProfile(
             name=ReportName.profile,
             date_from=date_from,
@@ -414,8 +417,8 @@ async def test_reports(
 
 
 @pytest.mark.asyncio(scope="session")
-async def test_isobar_local_queries(pool_holder: HolderDAO):
-    reporter = pool_holder.local_isobar_reporter
+async def test_isobar_local_queries(reporters: ReporterFactoryMock):
+    reporter = reporters.local_isobar()
 
     succeeded = await reporter.read_one(
         key="succeeded",
@@ -458,7 +461,7 @@ async def test_isobar_local_queries(pool_holder: HolderDAO):
 
 @pytest.mark.asyncio(scope="session")
 async def test_fnv_report(
-    pool_holder: HolderDAO,
+    reporters: ReporterFactoryMock,
     tmp_path: Path,
     result_dir: Path,
     caplog,
@@ -475,7 +478,7 @@ async def test_fnv_report(
         min_radius=0,
         alternative=False,
     )
-    await fnv_report(task, tmp_path, pool_holder.fnv_reporter)
+    await fnv_report(task, tmp_path, reporters.fnv())
     parts = ["/".join(file.parts[-2:]) for file in fnv_dir.glob("*/*.txt")]
     _, mismatch, errors = cmpfiles(tmp_path, fnv_dir, parts)
     assert not mismatch
@@ -974,10 +977,9 @@ async def test_isobar_report(
     tmp_path: Path,
     process_pool: ProcessPoolManager,
     templates_dir: Path,
-    holder_factory: Callable[..., HolderDAO],
+    reporters: ReporterFactoryMock,
 ):
     template = templates_dir / "isobar_template.xlsx"
-    holder = holder_factory(path=template)
     result = tmp_path / "result"
     result.mkdir()
     task = TaskIsobar(
@@ -992,7 +994,7 @@ async def test_isobar_report(
         result,
         IsobarDeps(
             template=template,
-            dao=holder.isobar_reporter,
+            dao=reporters.isobar(template),
             pool=process_pool,
         ),
     )
@@ -1180,12 +1182,11 @@ async def test_isobar_report(
 @pytest.mark.asyncio(scope="session")
 async def test_isobar_previous_reservoir_mapping(
     templates_dir: Path,
-    holder_factory: Callable[..., HolderDAO],
+    reporters: ReporterFactoryMock,
 ):
     """D файла после reservoir_mapper совпадает с cid (в т.ч. «(Руд)»)."""
     template = templates_dir / "isobar_previous.xlsx"
-    holder = holder_factory(path=template)
-    previous = await holder.file_isobar_reporter.read_previous()
+    previous = await reporters.file_isobar(template).read_previous()
     assert previous["reservoir"].tolist() == ["Тур"]
 
     tests_columns = [

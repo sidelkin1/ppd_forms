@@ -62,6 +62,7 @@ async def initialize_all(provider: DbProvider, paths: Paths) -> None:
 
 
 async def main() -> None:  # pragma: no cover
+    provider: DbProvider | None = None
     try:
         logger.info("Создание исходных данных")
         postgres_config = get_postgres_settings()
@@ -73,7 +74,8 @@ async def main() -> None:  # pragma: no cover
         await initialize_main(provider, paths)
         logger.info("Исходные данные созданы")
     finally:
-        await provider.dispose()
+        if provider is not None:
+            await provider.dispose()
 
 
 if __name__ == "__main__":

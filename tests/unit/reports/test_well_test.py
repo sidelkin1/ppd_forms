@@ -4,6 +4,7 @@ from datetime import date
 from io import BytesIO
 from pathlib import Path
 from typing import Any, cast
+from zipfile import BadZipFile
 
 import openpyxl
 import pandas as pd
@@ -826,3 +827,17 @@ async def test_generate_well_test_report_fills_template_without_archive(
     assert (2, 16) in _image_positions(ws)
     # архивация остается за вызывающей стороной
     assert not Path(f"{tmp_path}.zip").exists()
+
+
+def test_process_data_propagates_template_load_error(tmp_path: Path) -> None:
+    """Ошибка загрузки шаблона не маскируется UnboundLocalError в finally."""
+    dfs = _report_dfs(_history(), _perfs(), _gtms())
+    results = [_current_result()]
+
+    with pytest.raises(FileNotFoundError):
+        _process_data(results, dfs, tmp_path, tmp_path / "missing.xlsx")
+
+    corrupt = tmp_path / "corrupt.xlsx"
+    corrupt.write_bytes(b"not a valid workbook")
+    with pytest.raises(BadZipFile):
+        _process_data(results, dfs, tmp_path, corrupt)

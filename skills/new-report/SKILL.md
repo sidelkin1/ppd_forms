@@ -645,6 +645,7 @@ def task_xxx():
 
 ```python
 @pytest.mark.parametrize("task", ["task_xxx"])
+@pytest.mark.asyncio(scope="session")
 async def test_generate_xxx_report(client, task, request, arq_redis):
     xxx = request.getfixturevalue("xxx")
     task_report = request.getfixturevalue(task)
@@ -661,6 +662,10 @@ async def test_generate_xxx_report(client, task, request, arq_redis):
 #### `tests/integration/test_reports.py` — service test
 
 ```python
+from app.core.services.reports import XxxDeps, xxx_report
+
+
+@pytest.mark.asyncio(scope="session")
 async def test_xxx_report(reporters, process_pool, tmp_path, task_xxx):
     await xxx_report(
         task_xxx,

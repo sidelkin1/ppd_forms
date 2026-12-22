@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, contextmanager
 from datetime import date
 from pathlib import Path
@@ -9,23 +10,44 @@ from app.common.config.models.paths import Paths
 from app.common.paths import PathProvider
 from app.core.config.models.app import AppSettings
 from app.core.models.dto import (
+    CompensationResponse,
     DatabaseResponse,
     ExcelResponse,
     FnvResponse,
+    InjLossResponse,
+    IsobarResponse,
     JobStamp,
+    MatbalResponse,
+    MatrixResponse,
+    MmbResponse,
+    OilLossResponse,
+    OppPerYearResponse,
     OwcRespResponse,
+    ProfileResponse,
+    TaskCompensation,
     TaskDatabase,
     TaskExcel,
     TaskFNV,
+    TaskInjLoss,
+    TaskIsobar,
+    TaskMatbal,
+    TaskMatrix,
+    TaskMmb,
+    TaskOilLoss,
+    TaskOppPerYear,
     TaskOwcResp,
+    TaskProfile,
     TaskUtils,
+    TaskWellTest,
     UneftFieldDB,
     UneftReservoirDB,
     UtilsResponse,
+    WellTestResponse,
 )
 from app.core.models.enums import (
     ExcelTableName,
     LoadMode,
+    LossMode,
     OfmTableName,
     ReportName,
     UtilsTableName,
@@ -44,8 +66,18 @@ from app.core.services.entrypoints.handlers.loads import (
     load_replace,
 )
 from app.core.services.entrypoints.handlers.reports import (
+    create_compensation_report,
     create_fnv_report,
+    create_inj_loss_report,
+    create_isobar_report,
+    create_matbal_report,
+    create_matrix_report,
+    create_mmb_report,
+    create_oil_loss_report,
+    create_opp_per_year_report,
     create_owc_resp_report,
+    create_profile_report,
+    create_well_test_report,
 )
 from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.files.config.models.csv import CsvSettings
@@ -129,6 +161,220 @@ def _make_context(
         reporters=reporters or ReporterFactory(local_pool=None, ofm_pool=None),
     )
     return wc, path_provider
+
+
+def _fail_fast_report_cases() -> list[
+    tuple[
+        str,
+        Callable[[Any, dict[str, Any]], Awaitable[None]],
+        Any,
+        type[Exception],
+        str | None,
+    ]
+]:
+    job = JobStamp(user_id="u1")
+    field = UneftFieldDB(id=1, name="F1")
+    reservoir = UneftReservoirDB(id=1, name="R1")
+    d1 = date(2025, 1, 1)
+    d2 = date(2025, 12, 31)
+    return [
+        (
+            "profile",
+            create_profile_report,
+            ProfileResponse(
+                task=TaskProfile(
+                    name=ReportName.profile, date_from=d1, date_to=d2
+                ),
+                job=job,
+            ),
+            RuntimeError,
+            None,
+        ),
+        (
+            "inj_loss",
+            create_inj_loss_report,
+            InjLossResponse(
+                task=TaskInjLoss(
+                    name=ReportName.inj_loss,
+                    mode=LossMode.first_rate,
+                    date_from=d1,
+                    date_to=d2,
+                    neighbs_from_ns_ppd=True,
+                ),
+                job=job,
+            ),
+            RuntimeError,
+            None,
+        ),
+        (
+            "matrix",
+            create_matrix_report,
+            MatrixResponse(
+                task=TaskMatrix(
+                    name=ReportName.matrix,
+                    date_from=d1,
+                    date_to=d2,
+                    base_period=1,
+                    pred_period=12,
+                    excludes=[],
+                    on_date=d2,
+                    wells=None,
+                ),
+                job=job,
+            ),
+            RuntimeError,
+            None,
+        ),
+        (
+            "oil_loss",
+            create_oil_loss_report,
+            OilLossResponse(
+                task=TaskOilLoss(
+                    name=ReportName.oil_loss,
+                    mode=LossMode.first_rate,
+                    date_from=d1,
+                    date_to=d2,
+                ),
+                job=job,
+            ),
+            RuntimeError,
+            None,
+        ),
+        (
+            "opp_per_year",
+            create_opp_per_year_report,
+            OppPerYearResponse(
+                task=TaskOppPerYear(
+                    name=ReportName.opp_per_year, date_from=d1, date_to=d2
+                ),
+                job=job,
+            ),
+            OfmUnavailableError,
+            None,
+        ),
+        (
+            "isobar_ofm_unavailable",
+            create_isobar_report,
+            IsobarResponse(
+                task=TaskIsobar(
+                    name=ReportName.isobar,
+                    file="isobar.xlsm",
+                    previous_date=d1,
+                    on_date=d2,
+                    stock_date=d2,
+                ),
+                job=job,
+            ),
+            OfmUnavailableError,
+            "isobar.xlsm",
+        ),
+        (
+            "isobar_missing_upload",
+            create_isobar_report,
+            IsobarResponse(
+                task=TaskIsobar(
+                    name=ReportName.isobar,
+                    file="missing.xlsm",
+                    previous_date=d1,
+                    on_date=d2,
+                    stock_date=d2,
+                ),
+                job=job,
+            ),
+            FileNotFoundError,
+            None,
+        ),
+        (
+            "fnv",
+            create_fnv_report,
+            FnvResponse(
+                task=TaskFNV(
+                    name=ReportName.fnv,
+                    field=field,
+                    min_radius=0,
+                    alternative=False,
+                ),
+                job=job,
+            ),
+            OfmUnavailableError,
+            None,
+        ),
+        (
+            "matbal",
+            create_matbal_report,
+            MatbalResponse(
+                task=TaskMatbal(
+                    name=ReportName.matbal,
+                    field=field,
+                    reservoirs=[reservoir],
+                    wells=[],
+                    alternative=False,
+                ),
+                job=job,
+            ),
+            OfmUnavailableError,
+            None,
+        ),
+        (
+            "mmb",
+            create_mmb_report,
+            MmbResponse(
+                task=TaskMmb(
+                    name=ReportName.mmb, file="tank.xlsx", alternative=False
+                ),
+                job=job,
+            ),
+            OfmUnavailableError,
+            None,
+        ),
+        (
+            "compensation",
+            create_compensation_report,
+            CompensationResponse(
+                task=TaskCompensation(
+                    name=ReportName.compensation, on_date=d2
+                ),
+                job=job,
+            ),
+            OfmUnavailableError,
+            None,
+        ),
+        (
+            "well_test",
+            create_well_test_report,
+            WellTestResponse(
+                task=TaskWellTest(
+                    name=ReportName.well_test,
+                    file="well_test.xlsx",
+                    gtm_period=6,
+                    gdis_period=3,
+                    radius=300,
+                ),
+                job=job,
+            ),
+            OfmUnavailableError,
+            None,
+        ),
+        (
+            "owc_resp",
+            create_owc_resp_report,
+            OwcRespResponse(
+                task=TaskOwcResp(
+                    name=ReportName.owc_resp,
+                    field=field,
+                    reservoir=reservoir,
+                    well="W1",
+                    pressure=100.0,
+                    depth=1000.0,
+                    well_test=WellTest.pressure,
+                    on_date=date(2025, 10, 20),
+                ),
+                job=job,
+            ),
+            OfmUnavailableError,
+            None,
+        ),
+    ]
 
 
 def test_worker_context_validates_job_fields(tmp_path: Path) -> None:
@@ -226,7 +472,7 @@ async def test_load_replace_reinitializes_mappers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: LoadMode
 ) -> None:
     provider = _FakeProvider()
-    wc, _ = _make_context(tmp_path, provider=provider)
+    wc, path_provider = _make_context(tmp_path, provider=provider)
     spy = _SpyLoader()
     fake_loaders = _FakeLoaderFactory(spy)
     mapper_providers: list[DbProvider] = []
@@ -250,45 +496,41 @@ async def test_load_replace_reinitializes_mappers(
         wc.pool.close()
 
     assert spy.calls == [(mode.value, {})]
+    assert fake_loaders.created == [
+        (
+            "replace",
+            (
+                UtilsTableName.field,
+                path_provider.upload_dir("u1") / "fields.csv",
+            ),
+        )
+    ]
     assert mapper_providers == [provider]
 
 
 @pytest.mark.asyncio
-async def test_ofm_reports_do_not_create_result_dir_when_ofm_unavailable(
+@pytest.mark.parametrize(
+    ("case_id", "handler", "response", "exc_type", "upload_file"),
+    _fail_fast_report_cases(),
+    ids=lambda val: val if isinstance(val, str) else None,
+)
+async def test_reports_do_not_create_result_dir_on_fail_fast_error(
     tmp_path: Path,
+    case_id: str,
+    handler: Callable[[Any, dict[str, Any]], Awaitable[None]],
+    response: Any,
+    exc_type: type[Exception],
+    upload_file: str | None,
 ) -> None:
+    del case_id
     wc, path_provider = _make_context(tmp_path)
+    if upload_file is not None:
+        (path_provider.upload_dir("u1") / upload_file).write_bytes(b"stub")
     ctx: dict[str, Any] = {}
     set_context(ctx, wc)
-    fnv_job = JobStamp(user_id="u1")
-    owc_job = JobStamp(user_id="u1")
-    fnv_resp = FnvResponse(
-        task=TaskFNV(
-            name=ReportName.fnv,
-            field=UneftFieldDB(id=1, name="F1"),
-            min_radius=0,
-            alternative=False,
-        ),
-        job=fnv_job,
-    )
-    owc_resp = OwcRespResponse(
-        task=TaskOwcResp(
-            name=ReportName.owc_resp,
-            field=UneftFieldDB(id=1, name="F1"),
-            reservoir=UneftReservoirDB(id=1, name="R1"),
-            well="W1",
-            pressure=100.0,
-            depth=1000.0,
-            well_test=WellTest.pressure,
-            on_date=date(2025, 10, 20),
-        ),
-        job=owc_job,
-    )
     try:
-        with pytest.raises(OfmUnavailableError):
-            await create_fnv_report(fnv_resp, ctx)
-        with pytest.raises(OfmUnavailableError):
-            await create_owc_resp_report(owc_resp, ctx)
+        with pytest.raises(exc_type):
+            await handler(response, ctx)
     finally:
         wc.pool.close()
 

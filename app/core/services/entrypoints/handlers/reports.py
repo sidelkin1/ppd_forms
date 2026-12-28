@@ -118,6 +118,7 @@ async def create_isobar_report(
     template = wc.upload(response.job, response.task.file)
     if not template.exists():
         raise FileNotFoundError(f"Файл {response.task.file} не найден")
+    # Fail-fast: проверить доступность OFM до загрузки мапперов из Postgres.
     wc.reporters.ofm_isobar()
     mappers = await wc.load_mappers()
     deps = IsobarDeps(
@@ -194,6 +195,7 @@ async def create_well_test_report(
 ) -> None:
     wc = get_context(ctx)
     path = wc.upload(response.job, response.task.file)
+    # Fail-fast: проверить доступность OFM до загрузки мапперов из Postgres.
     wc.reporters.ofm_well_test()
     mappers = await wc.load_mappers()
     deps = WellTestReportDeps(

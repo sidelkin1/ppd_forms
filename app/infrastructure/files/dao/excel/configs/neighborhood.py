@@ -1,7 +1,5 @@
 from app.infrastructure.db.mappers import WellMapper
 
-_WELL_NO_BRANCH = WellMapper(del_branch=True, split=False, cached=False)
-
 excel_options = {
     "converters": {
         "Скважина №": lambda s: _WELL_NO_BRANCH[str(s)],
@@ -17,3 +15,7 @@ excel_options = {
 }
 
 column_names = ["field", "reservoir", "well", "neighbs"]
+
+_WELL_NO_BRANCH: WellMapper = WellMapper(
+    del_branch=True, split=False, cached=False
+)

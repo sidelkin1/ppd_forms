@@ -40,11 +40,10 @@ async def _initialize_data_tables(
     provider: DbProvider,
     paths: Paths,
     tables: tuple[InitTable, ...],
-    delimiter: str | None = None,
 ) -> None:
-    sep = delimiter if delimiter is not None else get_app_settings().delimiter
+    delimiter = get_app_settings().delimiter
     async with provider.local_session() as session:
-        mappers = await load_mappers(session, sep)
+        mappers = await load_mappers(session, delimiter)
     sources = SourceFactory()
     async with asyncio.TaskGroup() as tg:
         for table in tables:
@@ -64,16 +63,12 @@ async def initialize_replace(provider: DbProvider, paths: Paths) -> None:
             )
 
 
-async def initialize_main(
-    provider: DbProvider, paths: Paths, delimiter: str | None = None
-) -> None:
-    await _initialize_data_tables(provider, paths, _MAIN_TABLES, delimiter)
+async def initialize_main(provider: DbProvider, paths: Paths) -> None:
+    await _initialize_data_tables(provider, paths, _MAIN_TABLES)
 
 
-async def initialize_all(
-    provider: DbProvider, paths: Paths, delimiter: str | None = None
-) -> None:
-    await _initialize_data_tables(provider, paths, _ALL_TABLES, delimiter)
+async def initialize_all(provider: DbProvider, paths: Paths) -> None:
+    await _initialize_data_tables(provider, paths, _ALL_TABLES)
 
 
 async def main() -> None:  # pragma: no cover

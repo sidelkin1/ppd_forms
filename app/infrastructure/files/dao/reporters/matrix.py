@@ -4,22 +4,10 @@ from pathlib import Path
 import pandas as pd
 from fastapi.concurrency import run_in_threadpool
 
-from app.infrastructure.db.mappers import (
-    field_mapper,
-    multi_well_no_branch_mapper,
-    reservoir_mapper,
-    well_no_branch_mapper,
-)
+from app.infrastructure.db.mappers import ReplaceMappers
 
 
 class MatrixReporter:
-    converters = {
-        "М-е": lambda s: field_mapper[str(s)],
-        "№ скв.": lambda s: well_no_branch_mapper[str(s)],
-        "Объект": lambda s: reservoir_mapper[str(s)],
-        "Округа": lambda s: multi_well_no_branch_mapper[str(s)],
-        "Дата": lambda s: pd.to_datetime(s, format="%d.%m.%Y").date(),
-    }
     usecols = [
         "М-е",
         "№ скв.",
@@ -53,8 +41,17 @@ class MatrixReporter:
         "gtm_description",
     ]
 
-    def __init__(self, path: Path, wells: str | None) -> None:
+    def __init__(
+        self, path: Path, wells: str | None, mappers: ReplaceMappers
+    ) -> None:
         self.wells = path / wells if wells else None
+        self.converters = {
+            "М-е": lambda s: mappers.field[str(s)],
+            "№ скв.": lambda s: mappers.well_no_branch[str(s)],
+            "Объект": lambda s: mappers.reservoir[str(s)],
+            "Округа": lambda s: mappers.multi_well_no_branch[str(s)],
+            "Дата": lambda s: pd.to_datetime(s, format="%d.%m.%Y").date(),
+        }
 
     def _load_wells(
         self, date_from: date, date_to: date

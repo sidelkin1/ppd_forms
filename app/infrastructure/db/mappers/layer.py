@@ -56,6 +56,9 @@ class LayerMapper(SimpleMapper):
     ) -> list[WordOrder]:
         return super().sort_words(flatten(result), max_order)
 
+    def join_words(self, result: list[WordOrder]) -> str:
+        return super().join_words(list(flatten(result)))
+
     def update(
         self,
         replace: ReplaceDict | None = None,

@@ -1,8 +1,10 @@
-from app.infrastructure.db.mappers import well_no_branch_mapper
+from app.infrastructure.db.mappers import WellMapper
+
+_WELL_NO_BRANCH = WellMapper(del_branch=True, split=False, cached=False)
 
 excel_options = {
     "converters": {
-        "Скважина №": lambda s: well_no_branch_mapper[str(s)],
+        "Скважина №": lambda s: _WELL_NO_BRANCH[str(s)],
         "Работающее окружение скважины (области Вороного)": str,
     },
     "sheet_name": 0,

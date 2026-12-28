@@ -4,13 +4,13 @@ import pandas as pd
 
 from app.core.models.dto import UneftReservoirDB
 from app.infrastructure.db.dao.sql import reporters as db
-from app.infrastructure.db.mappers import well_no_cache_mapper
+from app.infrastructure.db.mappers import WellMapper
+
+_WELL_MAPPER = WellMapper(split=False, cached=False)
 
 
 def _normalize_wells(wells: list[str]) -> list[str]:
-    return [
-        well_no_cache_mapper[well.strip()] for well in wells if well.strip()
-    ]
+    return [_WELL_MAPPER[well.strip()] for well in wells if well.strip()]
 
 
 @dataclass

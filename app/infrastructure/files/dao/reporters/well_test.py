@@ -14,13 +14,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from python_calamine import CalamineSheet, CalamineWorkbook
 
 from app.core.models.dto import WellTestResult
-from app.infrastructure.db.mappers import (
-    BaseMapper,
-    field_mapper,
-    multi_split_reservoir_mapper,
-    reservoir_mapper,
-    well_no_branch_mapper,
-)
+from app.infrastructure.db.mappers import BaseMapper, ReplaceMappers
 from app.infrastructure.utils.convert_to_xlsx import convert_to_xlsx
 
 logger = logging.getLogger(__name__)
@@ -45,11 +39,6 @@ class WellTestReporter:
         "well_type": "Назначение скважины",
         "end_date": "Дата/время окончания исследования",
         "reliability": r"Достоверность\s*/",
-    }
-    common_converters = {
-        "field": lambda s: field_mapper[s],
-        "well": lambda s: well_no_branch_mapper[s],
-        "end_date": _date_format,
     }
     numeric_parameters = {
         "permeability": r"Проницаемость(?:[\s\(]*по\s+жидкости[\s\)]*)?\s*$",
@@ -86,9 +75,17 @@ class WellTestReporter:
 
     convert_timeout_s = 10.0
 
-    def __init__(self, path: Path, delimiter: str) -> None:
+    def __init__(
+        self, path: Path, delimiter: str, mappers: ReplaceMappers
+    ) -> None:
         self.path = path
         self.delimiter = delimiter
+        self.mappers = mappers
+        self.common_converters = {
+            "field": lambda s: mappers.field[s],
+            "well": lambda s: mappers.well_no_branch[s],
+            "end_date": _date_format,
+        }
 
     def _read_report(self) -> pd.DataFrame:
         # Все столбцы с нужной информацией находятся в начале листа,
@@ -151,7 +148,7 @@ class WellTestReporter:
     def _get_raw_reservoirs(self, df: pd.DataFrame) -> list[str]:
         return [
             reservoir[BaseMapper.WORD]
-            for reservoir in multi_split_reservoir_mapper.split_words(
+            for reservoir in self.mappers.multi_split_reservoir.split_words(
                 str(df.loc[self.reservoir_cell, "value"]).replace("\n", "")
             )
         ]
@@ -225,7 +222,7 @@ class WellTestReporter:
             cast(
                 WellTestResult,
                 common_parameters
-                | {"reservoir": reservoir_mapper[reservoir]}
+                | {"reservoir": self.mappers.reservoir[reservoir]}
                 | {"report_reservoir": reservoir}
                 | numeric_parameters
                 | self._get_reservoir_parameters(df, reservoir)

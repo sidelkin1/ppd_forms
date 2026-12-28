@@ -20,16 +20,18 @@ from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
 from app.common.config.models.paths import Paths
+from app.core.config.models.app import AppSettings
 from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.db.config.models.local import PostgresSettings
+from app.infrastructure.db.mappers import ReplaceMappers
 from app.infrastructure.provider import DbProvider
 from app.infrastructure.redis.config.main import RedisSettings
-from app.infrastructure.wiring import LoaderFactory, SourceFactory
-from app.initial_data import (
-    initialize_all,
-    initialize_mapper,
-    initialize_replace,
+from app.infrastructure.wiring import (
+    LoaderFactory,
+    SourceFactory,
+    load_mappers,
 )
+from app.initial_data import initialize_all, initialize_replace
 from tests.mocks.factories import (
     OwcRespFlags,
     ReporterFactoryMock,
@@ -166,11 +168,17 @@ def upgrade_schema_db(alembic_config: AlembicConfig) -> None:
     upgrade(alembic_config, "head")
 
 
+@pytest_asyncio.fixture
+async def mappers(
+    session: AsyncSession, app_config: AppSettings
+) -> ReplaceMappers:
+    return await load_mappers(session, app_config.delimiter)
+
+
 @pytest_asyncio.fixture(scope="session", autouse=True)
 async def initialize_db(
     upgrade_schema_db, pool: sessionmaker, paths: Paths
 ) -> None:
     provider = DbProvider(local_pool=pool)
     await initialize_replace(provider, paths)
-    await initialize_mapper(provider)
     await initialize_all(provider, paths)

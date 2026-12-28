@@ -9,6 +9,7 @@ from dateutil.relativedelta import relativedelta
 from app.core.models.dto import WellTestResult
 from app.infrastructure.db.dao.sql import reporters as db
 from app.infrastructure.db.dao.sql.reporters.ofm_well_test import PERF_COLUMNS
+from app.infrastructure.db.mappers import ReplaceMappers
 from app.infrastructure.files.dao import reporters as files
 
 
@@ -37,6 +38,7 @@ class WellTestHistoryReporter:
 
     history: db.LocalWellTestReporter
     ofm: db.OfmWellTestReporter
+    mappers: ReplaceMappers
 
     async def get_well_gtms(
         self, field: str, well: str, end_date: date, gtm_period: int
@@ -44,8 +46,8 @@ class WellTestHistoryReporter:
         date_from = end_date.replace(day=1) - relativedelta(months=gtm_period)
         return await self.history.read_one(
             key="gtm",
-            field=field,
-            well=well,
+            field=self.mappers.field[field],
+            well=self.mappers.well[well],
             date_from=date_from,
             date_to=end_date,
         )
@@ -55,9 +57,11 @@ class WellTestHistoryReporter:
     ) -> pd.DataFrame:
         return await self.history.read_one(
             key="gdis",
-            field=field,
-            well=well,
-            reservoirs=reservoirs,
+            field=self.mappers.field[field],
+            well=self.mappers.well_no_branch[well],
+            reservoirs=[
+                self.mappers.multi_split_reservoir[r] for r in reservoirs
+            ],
             report_date=report_date,
         )
 

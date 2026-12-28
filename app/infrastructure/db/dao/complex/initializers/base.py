@@ -1,5 +1,6 @@
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Generic, TypeVar
+from typing import Any, Generic, TypeVar
 
 from app.infrastructure.db.dao import local
 from app.infrastructure.files.dao import csv
@@ -16,10 +17,11 @@ DestinationDAO = TypeVar(
 class BaseInitializer(Generic[SourceDAO, DestinationDAO]):
     src: SourceDAO
     dst: DestinationDAO
+    normalizer: Callable[[Any], Any]
 
     async def initialize(self) -> None:
         if await self.dst.is_empty():
-            objs = await self.src.get_all()
+            objs = [self.normalizer(obj) for obj in await self.src.get_all()]
             await self.dst.insert(objs)
             await self.commit()
 

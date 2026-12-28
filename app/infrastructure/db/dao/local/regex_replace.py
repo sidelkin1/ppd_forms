@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.models.dto import RegexReplaceDB
 from app.infrastructure.db.dao.local.base import Model
 from app.infrastructure.db.dao.local.main_table import MainTableDAO
-from app.infrastructure.db.mappers import BaseMapper
+from app.infrastructure.db.mappers.base import BaseMapper
 
 
 class RegexReplaceDAO(MainTableDAO[Model, RegexReplaceDB]):

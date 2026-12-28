@@ -30,8 +30,11 @@ async def _refresh_table(
     try:
         wc = get_context(ctx)
         with wc.provider.ofm_session() as ofm_session:
+            mappers = await wc.load_mappers()
             async with wc.provider.local_session() as local_session:
-                loader = wc.loaders(local_session).ofm(table, ofm_session)
+                loader = wc.loaders(local_session).ofm(
+                    table, ofm_session, mappers
+                )
                 await loader.refresh(date_from=date_from, date_to=date_to)
     except Exception as error:
         logger.error(

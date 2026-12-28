@@ -1,5 +1,6 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from app.infrastructure.db.dao.complex.loaders.base import (
     BaseLoader,
@@ -14,12 +15,18 @@ SourceDAO = TypeVar(
 
 @dataclass
 class CsvLoader(BaseLoader[SourceDAO, DestinationDAO]):
+    validate: Callable[[], Awaitable[Any]] | None = None
+
     async def refresh(self) -> None:
         objs = await self.src.get_all()
         await self.dst.refresh(objs)
+        if self.validate is not None:
+            await self.validate()
         await self.commit()
 
     async def reload(self) -> None:
         objs = await self.src.get_all()
         await self.dst.reload(objs)
+        if self.validate is not None:
+            await self.validate()
         await self.commit()

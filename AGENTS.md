@@ -69,7 +69,7 @@ app/
 │   ├── models/           # DTOs (incl. job/response envelopes), enums, schemas
 │   ├── services/         # Domain services
 │   │   ├── cron/         # Scheduled tasks (refresh tables, clean files)
-│   │   ├── entrypoints/  # Job dispatch: WorkerContext, WorkRegistry, handlers/, DB/mapper init
+│   │   ├── entrypoints/  # Job dispatch: WorkerContext, WorkRegistry, handlers/, DB init
 │   │   └── reports/      # Report generation logic (profile, matbal, matrix, mmb, etc.)
 │   └── utils/            # Process pool manager for CPU-bound work
 └── infrastructure/       # Data access layer
@@ -88,7 +88,7 @@ app/
     │   └── dao/          # File-based DAOs (csv/, excel/, reporters/)
     ├── log/               # Structured logging (structlog + rotating file handler)
     ├── redis/             # Redis/arq config, factories, DAO (ArqDAO, ScheduledJobsDAO)
-    ├── wiring/            # Typed factories (SourceFactory, LoaderFactory, ReporterFactory)
+    ├── wiring/            # Typed factories (SourceFactory, LoaderFactory, ReporterFactory, load_mappers)
     └── provider.py        # DbProvider — creates and manages session pools and typed sessions
 ```
 
@@ -100,7 +100,7 @@ app/
 
 - **BaseDAO** (`app/infrastructure/db/dao/local/base.py`): Generic `BaseDAO[Model, DataModel]` with standard CRUD. Individual DAOs extend it with custom queries.
 
-- **Mappers** (`app/infrastructure/db/mappers/`): Name-replacement system that maps OFM well/field/reservoir names to local naming conventions. Initialized at startup via `initialize_mapper()`.
+- **Mappers** (`app/infrastructure/db/mappers/`, `app/infrastructure/wiring/mappers.py`): Name-replacement system mapping OFM well/field/reservoir/layer/GTM names to local conventions. Loaded per task/load from Postgres replacement tables via `load_mappers()` / `WorkerContext.load_mappers()` into an immutable `ReplaceMappers` bundle and passed explicitly to loaders/initializers (via DTO normalizers in `app/infrastructure/db/mappers/normalizers.py`) and reporters. There is no startup initialization and no ORM `TypeDecorator`.
 
 - **Config pattern**: All settings use `pydantic_settings.BaseSettings` reading from `.env` file. Factory functions (`get_postgres_settings`, `get_redis_settings`, etc.) are `@lru_cache`d singletons. Report defaults that vary per report (e.g. `get_well_test_defaults`) are read from `app/api/config/yaml/reports.yaml` via cached helpers instead of `.env`.
 

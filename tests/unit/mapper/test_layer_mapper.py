@@ -55,3 +55,14 @@ def test_update_full(layer_mapper: LayerMapper):
         "B": [("b", 10)],
         "C": [("c", 3)],
     }
+
+
+def test_split_false_getitem_flattens_nested_words():
+    mapper = LayerMapper(
+        split=False,
+        delimiter=",",
+        replace={"A": ("a", 1), "B": ("b", 2), "A+B": ("A,B", 0)},
+    )
+    assert mapper["A"] == "a"
+    assert mapper["A+B"] == "a,b"
+    assert mapper["UNKNOWN"] == "UNKNOWN"

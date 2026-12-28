@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.models.enums import LossMode
 from app.infrastructure.db.dao.complex import reporters as complex_reporters
 from app.infrastructure.db.dao.sql import reporters as db_reporters
+from app.infrastructure.db.mappers import ReplaceMappers
 from app.infrastructure.files.dao import reporters as file_reporters
 from app.infrastructure.wiring.exceptions import OfmUnavailableError
 
@@ -61,11 +62,14 @@ class ReporterFactory:
         return db_reporters.OppPerYearReporter(self._ofm())
 
     def matrix(
-        self, upload_dir: Path, wells: str | None
+        self,
+        upload_dir: Path,
+        wells: str | None,
+        mappers: ReplaceMappers,
     ) -> complex_reporters.MatrixReporter:
         return complex_reporters.MatrixReporter(
             db_reporters.MatrixReporter(self._local()),
-            file_reporters.MatrixReporter(upload_dir, wells),
+            file_reporters.MatrixReporter(upload_dir, wells, mappers),
         )
 
     def local_isobar(self) -> db_reporters.LocalIsobarReporter:
@@ -74,14 +78,18 @@ class ReporterFactory:
     def ofm_isobar(self) -> db_reporters.OfmIsobarReporter:
         return db_reporters.OfmIsobarReporter(self._ofm())
 
-    def file_isobar(self, template: Path) -> file_reporters.IsobarReporter:
-        return file_reporters.IsobarReporter(template)
+    def file_isobar(
+        self, template: Path, mappers: ReplaceMappers
+    ) -> file_reporters.IsobarReporter:
+        return file_reporters.IsobarReporter(template, mappers)
 
-    def isobar(self, template: Path) -> complex_reporters.IsobarReporter:
+    def isobar(
+        self, template: Path, mappers: ReplaceMappers
+    ) -> complex_reporters.IsobarReporter:
         return complex_reporters.IsobarReporter(
             stock=self.ofm_isobar(),
             tests=self.local_isobar(),
-            previous=self.file_isobar(template),
+            previous=self.file_isobar(template, mappers),
         )
 
     def fnv(self) -> db_reporters.FnvReporter:
@@ -113,23 +121,27 @@ class ReporterFactory:
     def ofm_well_test(self) -> db_reporters.OfmWellTestReporter:
         return db_reporters.OfmWellTestReporter(self._ofm())
 
-    def well_test_history(self) -> complex_reporters.WellTestHistoryReporter:
+    def well_test_history(
+        self, mappers: ReplaceMappers
+    ) -> complex_reporters.WellTestHistoryReporter:
         ofm = self.ofm_well_test()
         history = self.local_well_test()
         return complex_reporters.WellTestHistoryReporter(
             history=history,
             ofm=ofm,
+            mappers=mappers,
         )
 
     def well_test(
-        self, file: Path, delimiter: str
+        self, file: Path, delimiter: str, mappers: ReplaceMappers
     ) -> complex_reporters.WellTestReporter:
         ofm = self.ofm_well_test()
         history = self.local_well_test()
         return complex_reporters.WellTestReporter(
             history=history,
-            results=file_reporters.WellTestReporter(file, delimiter),
+            results=file_reporters.WellTestReporter(file, delimiter, mappers),
             ofm=ofm,
+            mappers=mappers,
         )
 
     def owc_resp(self) -> db_reporters.OwcRespReporter:

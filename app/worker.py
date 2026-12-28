@@ -39,7 +39,6 @@ from app.infrastructure.provider import DbProvider
 from app.infrastructure.redis.config.main import get_redis_settings
 from app.infrastructure.redis.factory import create_pool as create_redis_pool
 from app.infrastructure.wiring import ReporterFactory, SourceFactory
-from app.initial_data import initialize_mapper
 
 load_dotenv()
 
@@ -82,7 +81,6 @@ async def startup(ctx: dict[str, Any]) -> None:
         reporters=ReporterFactory(local_pool=local_pool, ofm_pool=ofm_pool),
     )
     set_context(ctx, worker_ctx)
-    await initialize_mapper(provider)
     logger.info("worker prepared")
 
 

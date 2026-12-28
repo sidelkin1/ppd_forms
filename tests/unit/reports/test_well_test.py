@@ -28,6 +28,7 @@ from app.infrastructure.db.dao.complex.reporters.well_test import (
     WellTestReporter,
 )
 from app.infrastructure.db.dao.sql.reporters.ofm_well_test import PERF_COLUMNS
+from app.infrastructure.db.mappers import ReplaceMappers
 from app.infrastructure.wiring import ReporterFactory
 from tests.mocks.reporters import (
     FileWellTestMock,
@@ -107,6 +108,7 @@ def _reporter(
         history=LocalWellTestMock(pd.DataFrame()),
         results=FileWellTestMock(results),
         ofm=ofm,
+        mappers=ReplaceMappers.empty(),
     )
 
 
@@ -489,7 +491,9 @@ async def test_history_reporter_read_all_without_file_reporter() -> None:
         _history(_history_row(end_date=date(2024, 3, 1)))
     )
     ofm = OfmWellTestMock()
-    reporter = WellTestHistoryReporter(history=history, ofm=ofm)
+    reporter = WellTestHistoryReporter(
+        history=history, ofm=ofm, mappers=ReplaceMappers.empty()
+    )
 
     dfs = await reporter.read_all(
         results=[_current_result()],
@@ -514,7 +518,7 @@ async def test_history_reporter_read_all_without_file_reporter() -> None:
 def test_reporter_factory_creates_history_reporter_without_file_args() -> None:
     factory = _HistoryFactory(local_pool=None, ofm_pool=None)
 
-    reporter = factory.well_test_history()
+    reporter = factory.well_test_history(ReplaceMappers.empty())
 
     assert isinstance(reporter, WellTestHistoryReporter)
     assert isinstance(reporter.history, LocalWellTestMock)
@@ -534,6 +538,7 @@ async def test_read_all_orchestrates_history_and_related_data() -> None:
         history=history,
         results=FileWellTestMock([]),
         ofm=ofm,
+        mappers=ReplaceMappers.empty(),
     )
 
     dfs = await reporter.read_all(
@@ -590,6 +595,7 @@ async def test_read_all_skips_perfs_for_empty_history() -> None:
         history=history,
         results=FileWellTestMock([]),
         ofm=ofm,
+        mappers=ReplaceMappers.empty(),
     )
 
     dfs = await reporter.read_all(

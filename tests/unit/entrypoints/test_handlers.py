@@ -59,7 +59,6 @@ from app.core.services.entrypoints.context import (
     get_context,
     set_context,
 )
-from app.core.services.entrypoints.handlers import loads as loads_module
 from app.core.services.entrypoints.handlers.loads import (
     load_database,
     load_excel,
@@ -80,6 +79,7 @@ from app.core.services.entrypoints.handlers.reports import (
     create_well_test_report,
 )
 from app.core.utils.process_pool import ProcessPoolManager
+from app.infrastructure.db.mappers import ReplaceMappers
 from app.infrastructure.files.config.models.csv import CsvSettings
 from app.infrastructure.provider import DbProvider
 from app.infrastructure.wiring import (
@@ -87,6 +87,7 @@ from app.infrastructure.wiring import (
     ReporterFactory,
     SourceFactory,
 )
+from tests.mocks.factories import ReporterFactoryMock
 
 
 class _SpyLoader:
@@ -116,18 +117,68 @@ class _FakeLoaderFactory:
         self.created: list[tuple[str, tuple[Any, ...]]] = []
 
     def excel(
-        self, table: ExcelTableName, file: Path, delimiter: str
+        self,
+        table: ExcelTableName,
+        file: Path,
+        delimiter: str,
+        mappers: ReplaceMappers,
     ) -> _SpyLoader:
-        self.created.append(("excel", (table, file, delimiter)))
+        self.created.append(("excel", (table, file, delimiter, mappers)))
         return self._loader
 
-    def ofm(self, table: OfmTableName, ofm_session: Any) -> _SpyLoader:
-        self.created.append(("ofm", (table, ofm_session)))
+    def ofm(
+        self,
+        table: OfmTableName,
+        ofm_session: Any,
+        mappers: ReplaceMappers,
+    ) -> _SpyLoader:
+        self.created.append(("ofm", (table, ofm_session, mappers)))
         return self._loader
 
-    def replace(self, table: UtilsTableName, file: Path) -> _SpyLoader:
-        self.created.append(("replace", (table, file)))
+    def replace(
+        self, table: UtilsTableName, file: Path, delimiter: str = ","
+    ) -> _SpyLoader:
+        self.created.append(("replace", (table, file, delimiter)))
         return self._loader
+
+
+class _StubWorkerContext(WorkerContext):
+    def __init__(
+        self,
+        base: WorkerContext,
+        *,
+        fake_loaders: _FakeLoaderFactory | None = None,
+        mappers: ReplaceMappers | None = None,
+    ) -> None:
+        super().__init__(
+            app_config=base.app_config,
+            csv_config=base.csv_config,
+            paths=base.paths,
+            pool=base.pool,
+            provider=base.provider,
+            sources=base.sources,
+            reporters=base.reporters,
+        )
+        object.__setattr__(self, "_fake_loaders", fake_loaders)
+        object.__setattr__(
+            self, "_stub_mappers", mappers or ReplaceMappers.empty()
+        )
+        object.__setattr__(self, "_load_mappers_calls", 0)
+
+    def loaders(self, session: Any) -> Any:
+        fake = object.__getattribute__(self, "_fake_loaders")
+        if fake is not None:
+            return fake
+        return super().loaders(session)
+
+    async def load_mappers(self) -> ReplaceMappers:
+        calls = object.__getattribute__(self, "_load_mappers_calls")
+        object.__setattr__(self, "_load_mappers_calls", calls + 1)
+        return object.__getattribute__(self, "_stub_mappers")
+
+    @property
+    def load_mappers_calls(self) -> int:
+        return object.__getattribute__(self, "_load_mappers_calls")
 
 
 def _make_context(
@@ -398,12 +449,15 @@ def test_worker_context_validates_job_fields(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", [LoadMode.refresh, LoadMode.reload])
 async def test_load_excel_dispatches_mode(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: LoadMode
+    tmp_path: Path, mode: LoadMode
 ) -> None:
-    wc, path_provider = _make_context(tmp_path, provider=_FakeProvider())
+    base_wc, path_provider = _make_context(tmp_path, provider=_FakeProvider())
     spy = _SpyLoader()
     fake_loaders = _FakeLoaderFactory(spy)
-    monkeypatch.setattr(WorkerContext, "loaders", lambda self, s: fake_loaders)
+    mappers = ReplaceMappers.empty()
+    wc = _StubWorkerContext(
+        base_wc, fake_loaders=fake_loaders, mappers=mappers
+    )
     ctx: dict[str, Any] = {}
     set_context(ctx, wc)
     response = ExcelResponse(
@@ -418,6 +472,7 @@ async def test_load_excel_dispatches_mode(
         wc.pool.close()
 
     assert spy.calls == [(mode.value, {})]
+    assert wc.load_mappers_calls == 1
     assert fake_loaders.created == [
         (
             "excel",
@@ -425,6 +480,7 @@ async def test_load_excel_dispatches_mode(
                 ExcelTableName.ns_ppd,
                 path_provider.upload_dir("u1") / "input.xlsx",
                 wc.app_config.delimiter,
+                mappers,
             ),
         )
     ]
@@ -433,12 +489,15 @@ async def test_load_excel_dispatches_mode(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", [LoadMode.refresh, LoadMode.reload])
 async def test_load_database_dispatches_mode_with_dates(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: LoadMode
+    tmp_path: Path, mode: LoadMode
 ) -> None:
-    wc, _ = _make_context(tmp_path, provider=_FakeProvider())
+    base_wc, _ = _make_context(tmp_path, provider=_FakeProvider())
     spy = _SpyLoader()
     fake_loaders = _FakeLoaderFactory(spy)
-    monkeypatch.setattr(WorkerContext, "loaders", lambda self, s: fake_loaders)
+    mappers = ReplaceMappers.empty()
+    wc = _StubWorkerContext(
+        base_wc, fake_loaders=fake_loaders, mappers=mappers
+    )
     ctx: dict[str, Any] = {}
     set_context(ctx, wc)
     response = DatabaseResponse(
@@ -461,27 +520,22 @@ async def test_load_database_dispatches_mode_with_dates(
             {"date_from": date(2025, 1, 1), "date_to": date(2025, 2, 1)},
         )
     ]
+    assert wc.load_mappers_calls == 1
     assert len(fake_loaders.created) == 1
     assert fake_loaders.created[0][0] == "ofm"
     assert fake_loaders.created[0][1][0] is OfmTableName.report
+    assert fake_loaders.created[0][1][2] is mappers
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", [LoadMode.refresh, LoadMode.reload])
-async def test_load_replace_reinitializes_mappers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: LoadMode
+async def test_load_replace_updates_table_without_loading_mappers(
+    tmp_path: Path, mode: LoadMode
 ) -> None:
-    provider = _FakeProvider()
-    wc, path_provider = _make_context(tmp_path, provider=provider)
+    base_wc, path_provider = _make_context(tmp_path, provider=_FakeProvider())
     spy = _SpyLoader()
     fake_loaders = _FakeLoaderFactory(spy)
-    mapper_providers: list[DbProvider] = []
-
-    async def fake_init_mapper(p: DbProvider) -> None:
-        mapper_providers.append(p)
-
-    monkeypatch.setattr(WorkerContext, "loaders", lambda self, s: fake_loaders)
-    monkeypatch.setattr(loads_module, "initialize_mapper", fake_init_mapper)
+    wc = _StubWorkerContext(base_wc, fake_loaders=fake_loaders)
     ctx: dict[str, Any] = {}
     set_context(ctx, wc)
     response = UtilsResponse(
@@ -496,16 +550,86 @@ async def test_load_replace_reinitializes_mappers(
         wc.pool.close()
 
     assert spy.calls == [(mode.value, {})]
+    assert wc.load_mappers_calls == 0
     assert fake_loaders.created == [
         (
             "replace",
             (
                 UtilsTableName.field,
                 path_provider.upload_dir("u1") / "fields.csv",
+                wc.app_config.delimiter,
             ),
         )
     ]
-    assert mapper_providers == [provider]
+
+
+@pytest.mark.asyncio
+async def test_mappers_reports_fail_when_local_pool_unavailable(
+    tmp_path: Path,
+) -> None:
+    """После загрузки мапперов отчёты падают без local_pool."""
+    base_wc, path_provider = _make_context(
+        tmp_path,
+        reporters=ReporterFactoryMock(local_pool=None, ofm_pool=None),
+    )
+    wc = _StubWorkerContext(base_wc)
+    (path_provider.upload_dir("u1") / "isobar.xlsm").write_bytes(b"stub")
+    ctx: dict[str, Any] = {}
+    set_context(ctx, wc)
+    d1 = date(2025, 1, 1)
+    d2 = date(2025, 12, 31)
+    job = JobStamp(user_id="u1")
+    try:
+        with pytest.raises(RuntimeError, match="Локальная БД"):
+            await create_matrix_report(
+                MatrixResponse(
+                    task=TaskMatrix(
+                        name=ReportName.matrix,
+                        date_from=d1,
+                        date_to=d2,
+                        base_period=1,
+                        pred_period=12,
+                        excludes=[],
+                        on_date=d2,
+                        wells=None,
+                    ),
+                    job=job,
+                ),
+                ctx,
+            )
+        with pytest.raises(RuntimeError, match="Локальная БД"):
+            await create_isobar_report(
+                IsobarResponse(
+                    task=TaskIsobar(
+                        name=ReportName.isobar,
+                        file="isobar.xlsm",
+                        previous_date=d1,
+                        on_date=d2,
+                        stock_date=d2,
+                    ),
+                    job=job,
+                ),
+                ctx,
+            )
+        with pytest.raises(RuntimeError, match="Локальная БД"):
+            await create_well_test_report(
+                WellTestResponse(
+                    task=TaskWellTest(
+                        name=ReportName.well_test,
+                        file="well_test.xlsx",
+                        gtm_period=6,
+                        gdis_period=3,
+                        radius=300,
+                    ),
+                    job=job,
+                ),
+                ctx,
+            )
+    finally:
+        wc.pool.close()
+
+    assert wc.load_mappers_calls == 3
+    assert not (path_provider.file_dir / "u1" / "results").exists()
 
 
 @pytest.mark.asyncio

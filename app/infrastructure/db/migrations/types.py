@@ -1,14 +1,14 @@
-from app.infrastructure.db.types import (  # noqa
-    FieldType,
-    GtmType,
-    LayerType,
-    MultiLayerType,
-    MultiResevoirType,
-    MultiSplitResevoirType,
-    MultiWellNoBranchType,
-    MultiWellType,
-    ResevoirType,
-    WellNoBranchType,
-    WellTestMultiLayerType,
-    WellType,
-)
+from sqlalchemy import String
+
+FieldType = String
+GtmType = String
+LayerType = String
+MultiLayerType = String
+MultiResevoirType = String
+MultiSplitResevoirType = String
+MultiWellNoBranchType = String
+MultiWellType = String
+ResevoirType = String
+WellNoBranchType = String
+WellTestMultiLayerType = String
+WellType = String

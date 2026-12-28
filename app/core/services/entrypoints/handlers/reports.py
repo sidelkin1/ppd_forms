@@ -102,8 +102,9 @@ async def create_matrix_report(
 ) -> None:
     wc = get_context(ctx)
     upload_dir = wc.upload_dir(response.job)
+    mappers = await wc.load_mappers()
     deps = MatrixDeps(
-        dao=wc.reporters.matrix(upload_dir, response.task.wells),
+        dao=wc.reporters.matrix(upload_dir, response.task.wells, mappers),
         pool=wc.pool,
         delimiter=wc.app_config.delimiter,
     )
@@ -117,9 +118,11 @@ async def create_isobar_report(
     template = wc.upload(response.job, response.task.file)
     if not template.exists():
         raise FileNotFoundError(f"Файл {response.task.file} не найден")
+    wc.reporters.ofm_isobar()
+    mappers = await wc.load_mappers()
     deps = IsobarDeps(
         template=template,
-        dao=wc.reporters.isobar(template),
+        dao=wc.reporters.isobar(template, mappers),
         pool=wc.pool,
     )
     await isobar_report(response.task, wc.result_dir(response.job), deps)
@@ -191,9 +194,11 @@ async def create_well_test_report(
 ) -> None:
     wc = get_context(ctx)
     path = wc.upload(response.job, response.task.file)
+    wc.reporters.ofm_well_test()
+    mappers = await wc.load_mappers()
     deps = WellTestReportDeps(
         template=wc.data_dir / "well_test_template.xlsx",
-        dao=wc.reporters.well_test(path, wc.app_config.delimiter),
+        dao=wc.reporters.well_test(path, wc.app_config.delimiter, mappers),
         pool=wc.pool,
     )
     await well_test_report(response.task, wc.result_dir(response.job), deps)
@@ -209,16 +214,18 @@ async def create_owc_resp_report(
     """
     wc = get_context(ctx)
     data_dir = wc.data_dir
+    owc_dao = wc.reporters.owc_resp()
+    mappers = await wc.load_mappers()
     deps = OwcRespDeps(
         templates=OwcRespTemplates(
             calculator=data_dir / "owc_resp_template.xlsx",
             analytics=data_dir / "analytics_template.xlsx",
             rn_vega=data_dir / "rn_vega_template.xlsx",
         ),
-        dao=wc.reporters.owc_resp(),
+        dao=owc_dao,
         well_test=WellTestDeps(
             template=data_dir / "well_test_template.xlsx",
-            dao=wc.reporters.well_test_history(),
+            dao=wc.reporters.well_test_history(mappers),
             pool=wc.pool,
         ),
         well_test_settings=WellTestSettings.from_defaults(

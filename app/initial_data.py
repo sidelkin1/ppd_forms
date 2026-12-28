@@ -2,12 +2,13 @@ import asyncio
 import logging
 
 from app.common.config.models.paths import Paths
+from app.core.config.main import get_app_settings
 from app.core.models.enums import InitTable
-from app.core.services.entrypoints import db, mapper
+from app.core.services.entrypoints import db
 from app.infrastructure.db.config.main import get_postgres_settings
 from app.infrastructure.db.factories.local import create_pool
 from app.infrastructure.provider import DbProvider
-from app.infrastructure.wiring import SourceFactory
+from app.infrastructure.wiring import SourceFactory, load_mappers
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -35,30 +36,44 @@ _ALL_TABLES = (
 )
 
 
-async def _initialize_tables(
-    provider: DbProvider, paths: Paths, tables: tuple[InitTable, ...]
+async def _initialize_data_tables(
+    provider: DbProvider,
+    paths: Paths,
+    tables: tuple[InitTable, ...],
+    delimiter: str | None = None,
 ) -> None:
+    sep = delimiter if delimiter is not None else get_app_settings().delimiter
+    async with provider.local_session() as session:
+        mappers = await load_mappers(session, sep)
     sources = SourceFactory()
     async with asyncio.TaskGroup() as tg:
         for table in tables:
             file = getattr(paths, table.value)
-            tg.create_task(db.init_table(provider, sources, table, file))
+            tg.create_task(
+                db.init_data_table(provider, sources, table, file, mappers)
+            )
 
 
 async def initialize_replace(provider: DbProvider, paths: Paths) -> None:
-    await _initialize_tables(provider, paths, _REPLACE_TABLES)
+    sources = SourceFactory()
+    async with asyncio.TaskGroup() as tg:
+        for table in _REPLACE_TABLES:
+            file = getattr(paths, table.value)
+            tg.create_task(
+                db.init_replace_table(provider, sources, table, file)
+            )
 
 
-async def initialize_mapper(provider: DbProvider) -> None:
-    await mapper.init_mappers(provider)
+async def initialize_main(
+    provider: DbProvider, paths: Paths, delimiter: str | None = None
+) -> None:
+    await _initialize_data_tables(provider, paths, _MAIN_TABLES, delimiter)
 
 
-async def initialize_main(provider: DbProvider, paths: Paths) -> None:
-    await _initialize_tables(provider, paths, _MAIN_TABLES)
-
-
-async def initialize_all(provider: DbProvider, paths: Paths) -> None:
-    await _initialize_tables(provider, paths, _ALL_TABLES)
+async def initialize_all(
+    provider: DbProvider, paths: Paths, delimiter: str | None = None
+) -> None:
+    await _initialize_data_tables(provider, paths, _ALL_TABLES, delimiter)
 
 
 async def main() -> None:  # pragma: no cover
@@ -70,7 +85,6 @@ async def main() -> None:  # pragma: no cover
         provider = DbProvider(local_pool=pool)
         paths = Paths()
         await initialize_replace(provider, paths)
-        await initialize_mapper(provider)
         await initialize_main(provider, paths)
         logger.info("Исходные данные созданы")
     finally:

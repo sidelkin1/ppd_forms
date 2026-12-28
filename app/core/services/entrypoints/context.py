@@ -8,12 +8,14 @@ from app.common.paths import PathProvider
 from app.core.config.models.app import AppSettings
 from app.core.models.dto.jobs.job_stamp import JobStamp
 from app.core.utils.process_pool import ProcessPoolManager
+from app.infrastructure.db.mappers import ReplaceMappers
 from app.infrastructure.files.config.models.csv import CsvSettings
 from app.infrastructure.provider import DbProvider
 from app.infrastructure.wiring import (
     LoaderFactory,
     ReporterFactory,
     SourceFactory,
+    load_mappers,
 )
 
 _CTX_KEY = "worker"
@@ -41,6 +43,10 @@ class WorkerContext:
 
     def loaders(self, session: AsyncSession) -> LoaderFactory:
         return LoaderFactory(session, self.sources)
+
+    async def load_mappers(self) -> ReplaceMappers:
+        async with self.provider.local_session() as session:
+            return await load_mappers(session, self.app_config.delimiter)
 
     def result_dir(self, job: JobStamp) -> Path:
         user_id = _require_value(job.user_id, "user_id")

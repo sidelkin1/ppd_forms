@@ -6,12 +6,7 @@ from typing import Any
 import pandas as pd
 from fastapi.concurrency import run_in_threadpool
 
-from app.infrastructure.db.mappers import (
-    field_mapper,
-    reservoir_mapper,
-    well_mapper,
-    well_no_branch_mapper,
-)
+from app.infrastructure.db.mappers import ReplaceMappers
 
 logger = logging.getLogger(__name__)
 
@@ -54,20 +49,12 @@ class IsobarReporter:
     """Предыдущие значения Pпл из загруженной сводной «текущие отборы».
 
     Колонка D листа — дисплей-имена объектов («Башкирский»,
-    «турнейский(рудинский)»); ``reservoir_mapper`` переводит их в локальные
+    «турнейский(рудинский)»); ``mappers.reservoir`` переводит их в локальные
     имена («Бш», «Тур», «Вр+Бш»). Это тот же домен, что ``cid`` (sdes) в OFM
     и ``welltest.reservoir`` в локальной БД.
     """
 
     sheet = "текущие отборы"
-    converters = {
-        "месторождение": lambda value: field_mapper[_to_text(value)],
-        "объект работы": lambda value: reservoir_mapper[_to_text(value)],
-        "№ скв": lambda value: well_mapper[_to_text(value)],
-        "Рпл": _to_number,
-        "дата": _to_date,
-        "вид исследования": _to_optional_text,
-    }
     usecols = [
         "месторождение",
         "объект работы",
@@ -86,8 +73,17 @@ class IsobarReporter:
     ]
     key_columns = ["field", "reservoir", "well"]
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, mappers: ReplaceMappers) -> None:
         self.path = path
+        self.mappers = mappers
+        self.converters = {
+            "месторождение": lambda value: mappers.field[_to_text(value)],
+            "объект работы": lambda value: mappers.reservoir[_to_text(value)],
+            "№ скв": lambda value: mappers.well[_to_text(value)],
+            "Рпл": _to_number,
+            "дата": _to_date,
+            "вид исследования": _to_optional_text,
+        }
 
     def _read_previous(self) -> pd.DataFrame:
         try:
@@ -105,7 +101,7 @@ class IsobarReporter:
         df.columns = self.columns  # type: ignore[assignment]
 
         df = df[(df[self.key_columns] != "").all(axis=1)].copy()
-        df["well_nb"] = df["well"].map(well_no_branch_mapper.__getitem__)
+        df["well_nb"] = df["well"].map(self.mappers.well_no_branch.__getitem__)
 
         unique = df.drop_duplicates(subset=self.key_columns)
         if len(unique) != len(df):

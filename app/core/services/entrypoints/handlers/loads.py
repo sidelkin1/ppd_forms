@@ -6,7 +6,6 @@ from app.core.services.entrypoints.context import get_context
 from app.core.services.entrypoints.registry import WorkRegistry
 from app.infrastructure.db.dao.complex.loaders import BaseLoader
 from app.infrastructure.db.dao.complex.loaders.ofm_loader import OfmLoader
-from app.initial_data import initialize_mapper
 
 _EXCEL_ROUTES = tuple(
     f"excel:{table.value}:{mode.value}"
@@ -52,9 +51,10 @@ async def _run_ofm_loader(
 async def load_excel(response: ExcelResponse, ctx: dict[str, Any]) -> None:
     wc = get_context(ctx)
     file = wc.upload(response.job, response.task.file)
+    mappers = await wc.load_mappers()
     async with wc.provider.local_session() as session:
         loader = wc.loaders(session).excel(
-            response.task.table, file, wc.app_config.delimiter
+            response.task.table, file, wc.app_config.delimiter, mappers
         )
         await _run_loader(loader, response.task.mode)
 
@@ -64,9 +64,10 @@ async def load_database(
 ) -> None:
     wc = get_context(ctx)
     with wc.provider.ofm_session() as ofm_session:
+        mappers = await wc.load_mappers()
         async with wc.provider.local_session() as local_session:
             loader = wc.loaders(local_session).ofm(
-                response.task.table, ofm_session
+                response.task.table, ofm_session, mappers
             )
             await _run_ofm_loader(loader, response)
 
@@ -75,9 +76,10 @@ async def load_replace(response: UtilsResponse, ctx: dict[str, Any]) -> None:
     wc = get_context(ctx)
     file = wc.upload(response.job, response.task.file)
     async with wc.provider.local_session() as session:
-        loader = wc.loaders(session).replace(response.task.table, file)
+        loader = wc.loaders(session).replace(
+            response.task.table, file, wc.app_config.delimiter
+        )
         await _run_loader(loader, response.task.mode)
-    await initialize_mapper(wc.provider)
 
 
 def register(registry: WorkRegistry) -> None:

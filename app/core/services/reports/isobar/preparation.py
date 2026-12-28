@@ -290,7 +290,7 @@ def prepare_dataframe(dfs: dict[str, pd.DataFrame]) -> pd.DataFrame:
         validate="many_to_one",
     )
     # Ключ склейки с предыдущей сводной — cid: локальное имя объекта
-    # (sdes без суффикса «(Руд)»). В файле после reservoir_mapper лежит
+    # (sdes без суффикса «(Руд)»). В файле после mappers.reservoir лежит
     # ровно такое же локальное имя, поэтому домены совпадают.
     df = df.merge(
         dfs["prev_values"],

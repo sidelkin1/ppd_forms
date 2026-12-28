@@ -70,6 +70,7 @@ from app.infrastructure.db.dao.complex.reporters import (
 from app.infrastructure.db.dao.sql.reporters.querysets import (
     isobar as isobar_querysets,
 )
+from app.infrastructure.db.mappers import ReplaceMappers
 from app.infrastructure.files.config.models.csv import CsvSettings
 from app.infrastructure.provider import DbProvider
 from app.infrastructure.wiring import SourceFactory
@@ -175,10 +176,13 @@ class _BrokenHistoryMock(WellTestHistoryReporter):
 class _BrokenHistoryFactory(ReporterFactoryMock):
     """Фабрика с падающей историей — для проверки fail-fast."""
 
-    def well_test_history(self) -> WellTestHistoryReporter:
+    def well_test_history(
+        self, mappers: ReplaceMappers
+    ) -> WellTestHistoryReporter:
         return _BrokenHistoryMock(
             history=super().local_well_test(),
             ofm=super().ofm_well_test(),
+            mappers=mappers,
         )
 
 
@@ -236,6 +240,7 @@ def owc_resp_job_factory(
 @pytest.fixture
 def owc_resp_runner(
     reporters_factory: Callable[..., ReporterFactoryMock],
+    mappers: ReplaceMappers,
     process_pool: ProcessPoolManager,
     paths: Paths,
     tmp_path: Path,
@@ -264,7 +269,7 @@ def owc_resp_runner(
                 dao=reporters.owc_resp(),
                 well_test=WellTestDeps(
                     template=data_dir / "well_test_template.xlsx",
-                    dao=reporters.well_test_history(),
+                    dao=reporters.well_test_history(mappers),
                     pool=process_pool,
                 ),
                 well_test_settings=WellTestSettings.from_defaults(defaults),
@@ -316,6 +321,7 @@ def owc_resp_runner(
 @pytest.mark.asyncio(scope="session")
 async def test_reports(
     reporters: ReporterFactoryMock,
+    mappers: ReplaceMappers,
     process_pool: ProcessPoolManager,
     tmp_path: Path,
     report: ReportName,
@@ -341,7 +347,7 @@ async def test_reports(
                 ),
                 tmp_path,
                 MatrixDeps(
-                    dao=reporters.matrix(tmp_path, None),
+                    dao=reporters.matrix(tmp_path, None, mappers),
                     pool=process_pool,
                     delimiter=",",
                 ),
@@ -968,6 +974,7 @@ async def test_isobar_report(
     process_pool: ProcessPoolManager,
     templates_dir: Path,
     reporters: ReporterFactoryMock,
+    mappers: ReplaceMappers,
 ):
     template = templates_dir / "isobar_template.xlsx"
     result = tmp_path / "result"
@@ -984,7 +991,7 @@ async def test_isobar_report(
         result,
         IsobarDeps(
             template=template,
-            dao=reporters.isobar(template),
+            dao=reporters.isobar(template, mappers),
             pool=process_pool,
         ),
     )
@@ -1173,10 +1180,11 @@ async def test_isobar_report(
 async def test_isobar_previous_reservoir_mapping(
     templates_dir: Path,
     reporters: ReporterFactoryMock,
+    mappers: ReplaceMappers,
 ):
-    """D файла после reservoir_mapper совпадает с cid (в т.ч. «(Руд)»)."""
+    """D файла после mappers.reservoir совпадает с cid (в т.ч. «(Руд)»)."""
     template = templates_dir / "isobar_previous.xlsx"
-    previous = await reporters.file_isobar(template).read_previous()
+    previous = await reporters.file_isobar(template, mappers).read_previous()
     assert previous["reservoir"].tolist() == ["Тур"]
 
     tests_columns = [

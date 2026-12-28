@@ -301,11 +301,17 @@ async def test_excel_and_ofm_loaders_apply_normalizer(mode: str) -> None:
 async def test_base_initializer_applies_normalizer_only_when_empty() -> None:
     src = SourceDaoMock(["a", "b"])
     dst_empty = DestDaoMock(empty=True)
-    await BaseInitializer(src, dst_empty, str.upper).initialize()
+    empty_init: BaseInitializer[Any, Any] = BaseInitializer(
+        src, dst_empty, str.upper
+    )
+    await empty_init.initialize()
     assert dst_empty.events == [("insert", ["A", "B"]), ("commit", None)]
 
     dst_filled = DestDaoMock(empty=False)
-    await BaseInitializer(src, dst_filled, str.upper).initialize()
+    filled_init: BaseInitializer[Any, Any] = BaseInitializer(
+        src, dst_filled, str.upper
+    )
+    await filled_init.initialize()
     assert dst_filled.events == []
 
 

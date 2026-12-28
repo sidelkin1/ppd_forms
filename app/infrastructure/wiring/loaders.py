@@ -185,7 +185,7 @@ class LoaderFactory:
         file: Path,
         delimiter: str,
         mappers: ReplaceMappers,
-    ) -> loaders.BaseLoader[Any, Any]:
+    ) -> ExcelLoader[Any, Any]:
         loader_cls, dst_cls, norm = _EXCEL_MAP[table]
         return loader_cls(
             self._sources.excel(table, file, delimiter),

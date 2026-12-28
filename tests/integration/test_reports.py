@@ -64,9 +64,6 @@ from app.core.services.reports.owc_resp import (
     _RN_VEGA_PRESSURE_CELL,
 )
 from app.core.utils.process_pool import ProcessPoolManager
-from app.infrastructure.db.dao.complex.reporters import (
-    WellTestHistoryReporter,
-)
 from app.infrastructure.db.dao.sql.reporters.querysets import (
     isobar as isobar_querysets,
 )
@@ -80,7 +77,12 @@ from tests.fixtures.task_fixtures import (  # noqa
     task_owc_resp_pressure,
     task_owc_resp_static,
 )
-from tests.mocks.factories import OwcRespFlags, ReporterFactoryMock
+from tests.mocks.factories import (
+    BrokenHistoryFactoryMock,
+    OwcRespFlags,
+    ReporterFactoryMock,
+    SharedOwcRespFactoryMock,
+)
 from tests.mocks.reporters import OwcRespMock
 
 _LIQUID_DENSITY = 0.8 * (1 - 20 / 100) + 1.1 * 20 / 100
@@ -150,42 +152,6 @@ class _OwcRespJob(NamedTuple):
     reporters: ReporterFactoryMock
 
 
-class _SharedOwcRespFactory(ReporterFactoryMock):
-    """Репортер ``owc_resp`` в одном экземпляре на фабрику.
-
-    Счётчик вызовов ``read_all`` держится на общем экземпляре.
-    """
-
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self._owc_resp_reporter: OwcRespMock | None = None
-
-    def owc_resp(self) -> OwcRespMock:
-        if self._owc_resp_reporter is None:
-            self._owc_resp_reporter = cast(OwcRespMock, super().owc_resp())
-        return self._owc_resp_reporter
-
-
-class _BrokenHistoryMock(WellTestHistoryReporter):
-    """История ГДИС, чтение которой всегда падает."""
-
-    async def read_all(self, **params: Any) -> dict[str, pd.DataFrame]:
-        raise RuntimeError("история ГДИС недоступна")
-
-
-class _BrokenHistoryFactory(ReporterFactoryMock):
-    """Фабрика с падающей историей — для проверки fail-fast."""
-
-    def well_test_history(
-        self, mappers: ReplaceMappers
-    ) -> WellTestHistoryReporter:
-        return _BrokenHistoryMock(
-            history=super().local_well_test(),
-            ofm=super().ofm_well_test(),
-            mappers=mappers,
-        )
-
-
 @pytest.fixture
 def owc_resp_job_factory(
     pool: Any,
@@ -201,7 +167,7 @@ def owc_resp_job_factory(
         reporters: ReporterFactoryMock | None = None,
         **flags: Any,
     ) -> _OwcRespJob:
-        work_reporters = reporters or _SharedOwcRespFactory(
+        work_reporters = reporters or SharedOwcRespFactoryMock(
             local_pool=pool,
             owc_resp_flags=OwcRespFlags(**flags),
         )
@@ -956,7 +922,7 @@ async def test_create_owc_resp_report_fails_fast(
 ):
     """Ошибка истории ГДИС отменяет задачу — архив не создаётся."""
     task = request.getfixturevalue("task_owc_resp_static")
-    reporters = _BrokenHistoryFactory(local_pool=pool)
+    reporters = BrokenHistoryFactoryMock(local_pool=pool)
     job = owc_resp_job_factory(task, reporters=reporters)
 
     with pytest.raises(ExceptionGroup) as excinfo:

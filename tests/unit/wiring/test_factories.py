@@ -29,6 +29,7 @@ from app.infrastructure.wiring import (
     load_mappers,
 )
 from tests.mocks.factories import SourceFactoryMock
+from tests.mocks.loaders import DestDaoMock, SourceDaoMock
 
 _EMPTY_MAPPERS = ReplaceMappers.empty()
 
@@ -280,50 +281,16 @@ def test_loader_factory_data_initializer_returns_expected_class(
     assert initializer.normalizer.keywords == {"mappers": _EMPTY_MAPPERS}
 
 
-class _StubSource:
-    def __init__(self, items: list[str]) -> None:
-        self._items = items
-        self.params: dict[str, Any] | None = None
-
-    async def get_all(self) -> list[str]:
-        return list(self._items)
-
-    async def get_by_params(self, **params: Any) -> list[str]:
-        self.params = params
-        return list(self._items)
-
-
-class _StubDest:
-    def __init__(self, *, empty: bool = True) -> None:
-        self._empty = empty
-        self.events: list[tuple[str, Any]] = []
-
-    async def is_empty(self) -> bool:
-        return self._empty
-
-    async def insert(self, objs: list[Any]) -> None:
-        self.events.append(("insert", objs))
-
-    async def refresh(self, objs: list[Any]) -> None:
-        self.events.append(("refresh", objs))
-
-    async def reload(self, objs: list[Any]) -> None:
-        self.events.append(("reload", objs))
-
-    async def commit(self) -> None:
-        self.events.append(("commit", None))
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["refresh", "reload"])
 async def test_excel_and_ofm_loaders_apply_normalizer(mode: str) -> None:
-    src = _StubSource(["a", "b"])
-    dst = _StubDest()
+    src = SourceDaoMock(["a", "b"])
+    dst = DestDaoMock()
     excel_loader: ExcelLoader[Any, Any] = ExcelLoader(src, dst, str.upper)
     await getattr(excel_loader, mode)()
     assert dst.events == [(mode, ["A", "B"]), ("commit", None)]
 
-    dst_ofm = _StubDest()
+    dst_ofm = DestDaoMock()
     ofm_loader: OfmLoader[Any, Any] = OfmLoader(src, dst_ofm, str.upper)
     await getattr(ofm_loader, mode)(date_from="2025-01-01")
     assert src.params == {"date_from": "2025-01-01"}
@@ -332,12 +299,12 @@ async def test_excel_and_ofm_loaders_apply_normalizer(mode: str) -> None:
 
 @pytest.mark.asyncio
 async def test_base_initializer_applies_normalizer_only_when_empty() -> None:
-    src = _StubSource(["a", "b"])
-    dst_empty = _StubDest(empty=True)
+    src = SourceDaoMock(["a", "b"])
+    dst_empty = DestDaoMock(empty=True)
     await BaseInitializer(src, dst_empty, str.upper).initialize()
     assert dst_empty.events == [("insert", ["A", "B"]), ("commit", None)]
 
-    dst_filled = _StubDest(empty=False)
+    dst_filled = DestDaoMock(empty=False)
     await BaseInitializer(src, dst_filled, str.upper).initialize()
     assert dst_filled.events == []
 
@@ -345,8 +312,8 @@ async def test_base_initializer_applies_normalizer_only_when_empty() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["refresh", "reload"])
 async def test_csv_loader_validates_before_commit(mode: str) -> None:
-    src = _StubSource(["row"])
-    dst = _StubDest()
+    src = SourceDaoMock(["row"])
+    dst = DestDaoMock()
 
     async def ok_validate() -> None:
         dst.events.append(("validate", None))
@@ -359,7 +326,7 @@ async def test_csv_loader_validates_before_commit(mode: str) -> None:
         ("commit", None),
     ]
 
-    dst_fail = _StubDest()
+    dst_fail = DestDaoMock()
 
     async def bad_validate() -> None:
         dst_fail.events.append(("validate", None))

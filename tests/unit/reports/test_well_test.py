@@ -29,11 +29,12 @@ from app.infrastructure.db.dao.complex.reporters.well_test import (
 )
 from app.infrastructure.db.dao.sql.reporters.ofm_well_test import PERF_COLUMNS
 from app.infrastructure.db.mappers import ReplaceMappers
-from app.infrastructure.wiring import ReporterFactory
+from tests.mocks.factories import WellTestHistoryFactoryMock
 from tests.mocks.reporters import (
     FileWellTestMock,
     LocalWellTestMock,
     OfmWellTestMock,
+    WellTestGenerateDaoMock,
 )
 
 _HISTORY_COLUMNS = (
@@ -110,40 +111,6 @@ def _reporter(
         ofm=ofm,
         mappers=ReplaceMappers.empty(),
     )
-
-
-class _HistoryFactory(ReporterFactory):
-    """Фабрика только с БД-зависимостями — без файловых параметров."""
-
-    def local_well_test(self) -> LocalWellTestMock:
-        return LocalWellTestMock(pd.DataFrame())
-
-    def ofm_well_test(self) -> OfmWellTestMock:
-        return OfmWellTestMock()
-
-
-class _GenerateDao:
-    """ДАО с готовыми данными: ``read_all`` без обращений к БД."""
-
-    def __init__(self, dfs: dict[str, pd.DataFrame]) -> None:
-        self.dfs = dfs
-        self.read_all_args: dict[str, Any] | None = None
-
-    async def read_all(
-        self,
-        *,
-        results: list[WellTestResult],
-        gtm_period: int,
-        gdis_period: int,
-        radius: float,
-    ) -> dict[str, pd.DataFrame]:
-        self.read_all_args = {
-            "results": results,
-            "gtm_period": gtm_period,
-            "gdis_period": gdis_period,
-            "radius": radius,
-        }
-        return self.dfs
 
 
 def _history_row(
@@ -516,7 +483,7 @@ async def test_history_reporter_read_all_without_file_reporter() -> None:
 
 
 def test_reporter_factory_creates_history_reporter_without_file_args() -> None:
-    factory = _HistoryFactory(local_pool=None, ofm_pool=None)
+    factory = WellTestHistoryFactoryMock(local_pool=None, ofm_pool=None)
 
     reporter = factory.well_test_history(ReplaceMappers.empty())
 
@@ -801,7 +768,7 @@ async def test_generate_well_test_report_fills_template_without_archive(
     """Генерация заполняет шаблон, но не упаковывает его в архив."""
     history = _history(_history_row())
     dfs = _report_dfs(history, _perfs(), _gtms())
-    dao = _GenerateDao(dfs)
+    dao = WellTestGenerateDaoMock(dfs)
     results = [_current_result(branch="303")]
     pool = ProcessPoolManager(max_workers=1)
     try:

@@ -1,15 +1,20 @@
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+import pandas as pd
 from arq import ArqRedis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.models.enums import ExcelTableName, OfmTableName
+from app.core.models.enums import ExcelTableName, OfmTableName, UtilsTableName
+from app.infrastructure.db.dao.complex.reporters.well_test import (
+    WellTestHistoryReporter,
+)
 from app.infrastructure.db.dao.sql import ofm as ofm_dao
 from app.infrastructure.db.dao.sql import reporters as db_reporters
+from app.infrastructure.db.mappers import ReplaceMappers
 from app.infrastructure.files.dao.excel.base import AbstractBaseDAO
 from app.infrastructure.wiring import ReporterFactory, SourceFactory
 from tests.mocks.excel_dao import (
@@ -18,9 +23,12 @@ from tests.mocks.excel_dao import (
     NewStrategyInjMock,
     NewStrategyOilMock,
 )
+from tests.mocks.loaders import SpyLoaderMock
 from tests.mocks.ofm_dao import MonthlyReportMock, WellProfileMock
 from tests.mocks.reporters import (
+    BrokenWellTestHistoryMock,
     FnvMock,
+    LocalWellTestMock,
     OfmIsobarMock,
     OfmWellTestMock,
     OppPerYearMock,
@@ -114,3 +122,75 @@ class ReporterFactoryMock(ReporterFactory):
 
     def ofm_isobar(self) -> db_reporters.OfmIsobarReporter:
         return OfmIsobarMock(self._ofm_pool)
+
+
+class LoaderFactoryMock:
+    """Мок фабрики загрузчиков с журналом созданных загрузчиков."""
+
+    def __init__(self, loader: SpyLoaderMock) -> None:
+        self._loader = loader
+        self.created: list[tuple[str, tuple[Any, ...]]] = []
+
+    def excel(
+        self,
+        table: ExcelTableName,
+        file: Path,
+        delimiter: str,
+        mappers: ReplaceMappers,
+    ) -> SpyLoaderMock:
+        self.created.append(("excel", (table, file, delimiter, mappers)))
+        return self._loader
+
+    def ofm(
+        self,
+        table: OfmTableName,
+        ofm_session: Any,
+        mappers: ReplaceMappers,
+    ) -> SpyLoaderMock:
+        self.created.append(("ofm", (table, ofm_session, mappers)))
+        return self._loader
+
+    def replace(
+        self, table: UtilsTableName, file: Path, delimiter: str = ","
+    ) -> SpyLoaderMock:
+        self.created.append(("replace", (table, file, delimiter)))
+        return self._loader
+
+
+class SharedOwcRespFactoryMock(ReporterFactoryMock):
+    """Репортер ``owc_resp`` в одном экземпляре на фабрику.
+
+    Счётчик вызовов ``read_all`` держится на общем экземпляре.
+    """
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._owc_resp_reporter: OwcRespMock | None = None
+
+    def owc_resp(self) -> OwcRespMock:
+        if self._owc_resp_reporter is None:
+            self._owc_resp_reporter = cast(OwcRespMock, super().owc_resp())
+        return self._owc_resp_reporter
+
+
+class BrokenHistoryFactoryMock(ReporterFactoryMock):
+    """Фабрика с падающей историей ГДИС — для проверки fail-fast."""
+
+    def well_test_history(
+        self, mappers: ReplaceMappers
+    ) -> WellTestHistoryReporter:
+        return BrokenWellTestHistoryMock(
+            history=super().local_well_test(),
+            ofm=super().ofm_well_test(),
+            mappers=mappers,
+        )
+
+
+class WellTestHistoryFactoryMock(ReporterFactory):
+    """Фабрика только с БД-зависимостями ГДИС — без файловых параметров."""
+
+    def local_well_test(self) -> LocalWellTestMock:
+        return LocalWellTestMock(pd.DataFrame())
+
+    def ofm_well_test(self) -> OfmWellTestMock:
+        return OfmWellTestMock()

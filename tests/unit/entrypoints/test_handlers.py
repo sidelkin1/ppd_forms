@@ -1,5 +1,4 @@
 from collections.abc import Awaitable, Callable
-from contextlib import asynccontextmanager, contextmanager
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -87,98 +86,9 @@ from app.infrastructure.wiring import (
     ReporterFactory,
     SourceFactory,
 )
-from tests.mocks.factories import ReporterFactoryMock
-
-
-class _SpyLoader:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, dict[str, Any]]] = []
-
-    async def refresh(self, **params: Any) -> None:
-        self.calls.append(("refresh", params))
-
-    async def reload(self, **params: Any) -> None:
-        self.calls.append(("reload", params))
-
-
-class _FakeProvider(DbProvider):
-    @asynccontextmanager
-    async def local_session(self):
-        yield object()
-
-    @contextmanager
-    def ofm_session(self):
-        yield object()
-
-
-class _FakeLoaderFactory:
-    def __init__(self, loader: _SpyLoader) -> None:
-        self._loader = loader
-        self.created: list[tuple[str, tuple[Any, ...]]] = []
-
-    def excel(
-        self,
-        table: ExcelTableName,
-        file: Path,
-        delimiter: str,
-        mappers: ReplaceMappers,
-    ) -> _SpyLoader:
-        self.created.append(("excel", (table, file, delimiter, mappers)))
-        return self._loader
-
-    def ofm(
-        self,
-        table: OfmTableName,
-        ofm_session: Any,
-        mappers: ReplaceMappers,
-    ) -> _SpyLoader:
-        self.created.append(("ofm", (table, ofm_session, mappers)))
-        return self._loader
-
-    def replace(
-        self, table: UtilsTableName, file: Path, delimiter: str = ","
-    ) -> _SpyLoader:
-        self.created.append(("replace", (table, file, delimiter)))
-        return self._loader
-
-
-class _StubWorkerContext(WorkerContext):
-    def __init__(
-        self,
-        base: WorkerContext,
-        *,
-        fake_loaders: _FakeLoaderFactory | None = None,
-        mappers: ReplaceMappers | None = None,
-    ) -> None:
-        super().__init__(
-            app_config=base.app_config,
-            csv_config=base.csv_config,
-            paths=base.paths,
-            pool=base.pool,
-            provider=base.provider,
-            sources=base.sources,
-            reporters=base.reporters,
-        )
-        object.__setattr__(self, "_fake_loaders", fake_loaders)
-        object.__setattr__(
-            self, "_stub_mappers", mappers or ReplaceMappers.empty()
-        )
-        object.__setattr__(self, "_load_mappers_calls", 0)
-
-    def loaders(self, session: Any) -> Any:
-        fake = object.__getattribute__(self, "_fake_loaders")
-        if fake is not None:
-            return fake
-        return super().loaders(session)
-
-    async def load_mappers(self) -> ReplaceMappers:
-        calls = object.__getattribute__(self, "_load_mappers_calls")
-        object.__setattr__(self, "_load_mappers_calls", calls + 1)
-        return object.__getattribute__(self, "_stub_mappers")
-
-    @property
-    def load_mappers_calls(self) -> int:
-        return object.__getattribute__(self, "_load_mappers_calls")
+from tests.mocks.factories import LoaderFactoryMock, ReporterFactoryMock
+from tests.mocks.loaders import SpyLoaderMock
+from tests.mocks.worker import DbProviderMock, WorkerContextMock
 
 
 def _make_context(
@@ -451,13 +361,11 @@ def test_worker_context_validates_job_fields(tmp_path: Path) -> None:
 async def test_load_excel_dispatches_mode(
     tmp_path: Path, mode: LoadMode
 ) -> None:
-    base_wc, path_provider = _make_context(tmp_path, provider=_FakeProvider())
-    spy = _SpyLoader()
-    fake_loaders = _FakeLoaderFactory(spy)
+    base_wc, path_provider = _make_context(tmp_path, provider=DbProviderMock())
+    spy = SpyLoaderMock()
+    fake_loaders = LoaderFactoryMock(spy)
     mappers = ReplaceMappers.empty()
-    wc = _StubWorkerContext(
-        base_wc, fake_loaders=fake_loaders, mappers=mappers
-    )
+    wc = WorkerContextMock(base_wc, fake_loaders=fake_loaders, mappers=mappers)
     ctx: dict[str, Any] = {}
     set_context(ctx, wc)
     response = ExcelResponse(
@@ -491,13 +399,11 @@ async def test_load_excel_dispatches_mode(
 async def test_load_database_dispatches_mode_with_dates(
     tmp_path: Path, mode: LoadMode
 ) -> None:
-    base_wc, _ = _make_context(tmp_path, provider=_FakeProvider())
-    spy = _SpyLoader()
-    fake_loaders = _FakeLoaderFactory(spy)
+    base_wc, _ = _make_context(tmp_path, provider=DbProviderMock())
+    spy = SpyLoaderMock()
+    fake_loaders = LoaderFactoryMock(spy)
     mappers = ReplaceMappers.empty()
-    wc = _StubWorkerContext(
-        base_wc, fake_loaders=fake_loaders, mappers=mappers
-    )
+    wc = WorkerContextMock(base_wc, fake_loaders=fake_loaders, mappers=mappers)
     ctx: dict[str, Any] = {}
     set_context(ctx, wc)
     response = DatabaseResponse(
@@ -532,10 +438,10 @@ async def test_load_database_dispatches_mode_with_dates(
 async def test_load_replace_updates_table_without_loading_mappers(
     tmp_path: Path, mode: LoadMode
 ) -> None:
-    base_wc, path_provider = _make_context(tmp_path, provider=_FakeProvider())
-    spy = _SpyLoader()
-    fake_loaders = _FakeLoaderFactory(spy)
-    wc = _StubWorkerContext(base_wc, fake_loaders=fake_loaders)
+    base_wc, path_provider = _make_context(tmp_path, provider=DbProviderMock())
+    spy = SpyLoaderMock()
+    fake_loaders = LoaderFactoryMock(spy)
+    wc = WorkerContextMock(base_wc, fake_loaders=fake_loaders)
     ctx: dict[str, Any] = {}
     set_context(ctx, wc)
     response = UtilsResponse(
@@ -572,7 +478,7 @@ async def test_mappers_reports_fail_when_local_pool_unavailable(
         tmp_path,
         reporters=ReporterFactoryMock(local_pool=None, ofm_pool=None),
     )
-    wc = _StubWorkerContext(base_wc)
+    wc = WorkerContextMock(base_wc)
     (path_provider.upload_dir("u1") / "isobar.xlsm").write_bytes(b"stub")
     ctx: dict[str, Any] = {}
     set_context(ctx, wc)

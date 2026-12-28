@@ -6,6 +6,9 @@ import pandas as pd
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.models.dto import WellTestResult
+from app.infrastructure.db.dao.complex.reporters.well_test import (
+    WellTestHistoryReporter,
+)
 from app.infrastructure.db.dao.sql.reporters import (
     FnvReporter,
     LocalWellTestReporter,
@@ -535,3 +538,34 @@ class OfmIsobarMock(OfmIsobarReporter):
                 "close_date": [None],
             }
         )
+
+
+class BrokenWellTestHistoryMock(WellTestHistoryReporter):
+    """История ГДИС, чтение которой всегда падает."""
+
+    async def read_all(self, **params: Any) -> dict[str, pd.DataFrame]:
+        raise RuntimeError("история ГДИС недоступна")
+
+
+class WellTestGenerateDaoMock:
+    """ДАО с готовыми данными ГДИС: ``read_all`` без обращений к БД."""
+
+    def __init__(self, dfs: dict[str, pd.DataFrame]) -> None:
+        self.dfs = dfs
+        self.read_all_args: dict[str, Any] | None = None
+
+    async def read_all(
+        self,
+        *,
+        results: list[WellTestResult],
+        gtm_period: int,
+        gdis_period: int,
+        radius: float,
+    ) -> dict[str, pd.DataFrame]:
+        self.read_all_args = {
+            "results": results,
+            "gtm_period": gtm_period,
+            "gdis_period": gdis_period,
+            "radius": radius,
+        }
+        return self.dfs

@@ -36,7 +36,7 @@ async def test_download_report(client: AsyncClient, paths: Paths):
     await save_upload_file(file, base_dir)
     resp = await client.get("/reports/test/csv")
     assert resp.is_success
-    assert resp.content == b"test\r\n"
+    assert resp.content == (paths.data_dir / "test.csv").read_bytes()
 
 
 @pytest.mark.asyncio(scope="session")

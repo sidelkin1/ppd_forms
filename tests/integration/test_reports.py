@@ -86,6 +86,20 @@ from tests.mocks.factories import (
 from tests.mocks.reporters import OwcRespMock
 
 _LIQUID_DENSITY = 0.8 * (1 - 20 / 100) + 1.1 * 20 / 100
+_OWC_RESP_TEMPLATES = (
+    "owc_resp_template.xlsx",
+    "analytics_template.xlsx",
+    "rn_vega_template.xlsx",
+    "well_test_template.xlsx",
+)
+
+
+def _require_owc_resp_templates(data_dir: Path) -> None:
+    """Пропускает тест, если в каталоге ``data`` нет шаблонов ``owc_resp``."""
+    for name in _OWC_RESP_TEMPLATES:
+        template = data_dir / name
+        if not template.is_file():
+            pytest.skip(f"нет шаблона {template}")
 
 
 def _filled_cells(module: Any, prefix: str) -> list[str]:
@@ -161,6 +175,7 @@ def owc_resp_job_factory(
     tmp_path: Path,
 ) -> Callable[..., _OwcRespJob]:
     """Собирает задачу, контекст воркера и путь отчёта ``owc_resp``."""
+    _require_owc_resp_templates(paths.base_dir / "data")
 
     def build(
         task: TaskOwcResp,
@@ -216,6 +231,7 @@ def owc_resp_runner(
     Сценарии отсутствующих параметров различаются только флагами
     ``reporters_factory`` — шаблоны и аргументы вызова у них общие.
     """
+    _require_owc_resp_templates(paths.base_dir / "data")
 
     async def run(task: TaskOwcResp, **flags: Any) -> Path:
         path = tmp_path / "owc_resp"

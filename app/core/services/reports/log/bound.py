@@ -10,13 +10,12 @@ from structlog.contextvars import _ASYNC_CALLING_STACK
 
 
 class BoundLogger(structlog.stdlib.BoundLogger):
-    """
-    TODO
-    Меняем реализацию `BoundLogger._dispatch_to_sync`
-    на версию из `AsyncBoundLogger._dispatch_to_sync`.
-    Цель:
+    """Логгер с собственным executor и сохранением callsite parameters.
+
+    Реализация `BoundLogger._dispatch_to_sync` заменена версией из
+    `AsyncBoundLogger._dispatch_to_sync`. Цель:
     - теперь можно использовать свою версию `executor`;
-    - корректно сохраняются параметры места вызова (`callsite parameters`)
+    - корректно сохраняются параметры места вызова (`callsite parameters`).
     """
 
     _executor = ThreadPoolExecutor(max_workers=8)

@@ -84,7 +84,9 @@ async def session(pool: sessionmaker) -> AsyncGenerator[AsyncSession, None]:
 def pool(postgres_url: str) -> Generator[sessionmaker, None, None]:
     engine = create_async_engine(
         url=postgres_url,
-        poolclass=NullPool,  # FIXME workaround for pytest-asyncio==0.23.3
+        # NullPool не переиспользует соединения между event loop
+        # в pytest-asyncio 0.23.x
+        poolclass=NullPool,
     )
     pool_: async_sessionmaker[AsyncSession] = async_sessionmaker(
         bind=engine, expire_on_commit=False, autoflush=False
@@ -96,9 +98,8 @@ def pool(postgres_url: str) -> Generator[sessionmaker, None, None]:
 @pytest.fixture(scope="session")
 def postgres_url() -> Generator[str, None, None]:
     postgres = PostgresContainer("postgres:latest")
-    if (
-        os.name == "nt"
-    ):  # TODO workaround from testcontainers/testcontainers-python#108
+    if os.name == "nt":
+        # Обходной путь для testcontainers/testcontainers-python#108
         postgres.get_container_host_ip = lambda: "localhost"
     try:
         postgres.start()
@@ -124,9 +125,8 @@ async def arq_redis(
 @pytest.fixture(scope="session")
 def arq_settings() -> Generator[ArqRedisSettings, None, None]:
     redis_container = RedisContainer("redis:latest")
-    if (
-        os.name == "nt"
-    ):  # TODO workaround from testcontainers/testcontainers-python#108
+    if os.name == "nt":
+        # Обходной путь для testcontainers/testcontainers-python#108
         redis_container.get_container_host_ip = lambda: "localhost"
     try:
         redis_container.start()

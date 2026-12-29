@@ -1,8 +1,6 @@
-from typing import Any
-
 from app.infrastructure.db.mappers.base import BaseMapper, WordOrder
 
-ReplaceDict = dict[str, Any]  # FIXME need more precise type conversion
+ReplaceDict = dict[str, WordOrder]
 
 
 class SimpleMapper(BaseMapper):

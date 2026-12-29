@@ -47,7 +47,7 @@ def _process_data(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 async def opp_per_year_report(
     task: TaskOppPerYear, path: Path, deps: OppPerYearDeps
 ) -> None:
-    df = await deps.dao.read_one(
+    df = await deps.dao.read_profiles(
         date_from=task.date_from, date_to=task.date_to
     )
     per_well, per_year = await deps.pool.run(_process_data, df)

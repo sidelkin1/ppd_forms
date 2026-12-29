@@ -30,12 +30,15 @@ def _groups(
 
 class OfmIsobarReporter(OfmBaseDAO):
     def __init__(self, pool: sessionmaker[Session]) -> None:
-        super().__init__(
-            {
-                "stock": isobar.select_stock(),
-                "perfs": isobar.select_well_perfs(),
-            },
-            pool,
+        super().__init__(pool)
+        self._stock = isobar.select_stock()
+        self._perfs = isobar.select_well_perfs()
+
+    async def read_stock(
+        self, *, stock_date: date, on_date: date
+    ) -> pd.DataFrame:
+        return await self._perform_query(
+            self._stock, {"stock_date": stock_date, "on_date": on_date}
         )
 
     async def read_perfs(
@@ -55,12 +58,14 @@ class OfmIsobarReporter(OfmBaseDAO):
         async with asyncio.TaskGroup() as tg:
             tasks = [
                 tg.create_task(
-                    self.read_one(
-                        key="perfs",
-                        fields=sorted({key[0] for key in group}),
-                        wells=sorted({key[1] for key in group}),
-                        cids=sorted({key[2] for key in group}),
-                        previous_date=previous_date,
+                    self._perform_query(
+                        self._perfs,
+                        {
+                            "fields": sorted({key[0] for key in group}),
+                            "wells": sorted({key[1] for key in group}),
+                            "cids": sorted({key[2] for key in group}),
+                            "previous_date": previous_date,
+                        },
                     )
                 )
                 for group in _groups(keys)

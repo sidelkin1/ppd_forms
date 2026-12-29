@@ -330,12 +330,12 @@ async def test_well_test_history_reporter_normalizes_where_params() -> None:
     )
 
     gtm_call = history.calls[0]
-    assert gtm_call["key"] == "gtm"
+    assert gtm_call["method"] == "read_gtms"
     assert gtm_call["field"] == "Киенгопское"
     assert gtm_call["well"] == "12B1"
 
     gdis_call = history.calls[1]
-    assert gdis_call["key"] == "gdis"
+    assert gdis_call["method"] == "read_tests"
     assert gdis_call["field"] == "Киенгопское"
     assert gdis_call["well"] == "12"
     assert gdis_call["reservoirs"] == ["Тур,Вр+Бш", "Тур"]

@@ -295,7 +295,7 @@ async def test_get_results_queries_each_object_and_date() -> None:
 
     await _reporter(results, ofm).get_results()
 
-    assert [call["key"] for call in ofm.calls] == ["branches"] * 3
+    assert [call["method"] for call in ofm.calls] == ["read_branches"] * 3
     assert [call["cids"] for call in ofm.calls] == [
         ["Вз"],
         ["Тур"],
@@ -528,26 +528,32 @@ async def test_read_all_orchestrates_history_and_related_data() -> None:
     assert list(dfs["perfs"].columns) == list(PERF_COLUMNS)
     assert set(dfs["perfs"]["branch"]) == {"W1B1", "W1B2"}
 
-    perfs_call = next(call for call in ofm.calls if call["key"] == "perfs")
+    perfs_call = next(
+        call for call in ofm.calls if call["method"] == "read_perfs"
+    )
     assert perfs_call["fields"] == ["Котовское"]
     assert perfs_call["wells"] == ["303"]
     assert perfs_call["cids"] == ["Вз"]
     assert perfs_call["history_start"] == date(2024, 3, 1)
 
-    gtm_call = next(call for call in history.calls if call["key"] == "gtm")
+    gtm_call = next(
+        call for call in history.calls if call["method"] == "read_gtms"
+    )
     assert gtm_call["field"] == "Котовское"
     assert gtm_call["well"] == "303"
     assert gtm_call["date_from"] == date(2025, 8, 1)
     assert gtm_call["date_to"] == date(2026, 8, 1)
 
-    gdis_call = next(call for call in history.calls if call["key"] == "gdis")
+    gdis_call = next(
+        call for call in history.calls if call["method"] == "read_tests"
+    )
     assert gdis_call["field"] == "Котовское"
     assert gdis_call["well"] == "303"
     assert gdis_call["reservoirs"] == ["Вз"]
     assert gdis_call["report_date"] == date(2026, 8, 1)
 
     neighb_call = next(
-        call for call in history.calls if call["key"] == "neighbs"
+        call for call in history.calls if call["method"] == "read_neighb_tests"
     )
     assert neighb_call["uids"] == ["F1W1R1"]
     assert neighb_call["date_from"] == date(2021, 8, 1)
@@ -573,7 +579,7 @@ async def test_read_all_skips_perfs_for_empty_history() -> None:
     )
 
     assert list(dfs["perfs"].columns) == list(PERF_COLUMNS)
-    assert all(call["key"] != "perfs" for call in ofm.calls)
+    assert all(call["method"] != "read_perfs" for call in ofm.calls)
 
 
 def test_process_data_writes_branches_and_filters_report_sheet(

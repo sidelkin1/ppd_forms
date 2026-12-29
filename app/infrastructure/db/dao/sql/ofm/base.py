@@ -1,6 +1,6 @@
+import asyncio
 from typing import Generic, TypeVar
 
-from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.expression import CompoundSelect, Select
@@ -20,7 +20,7 @@ class BaseDAO(Generic[Model]):
         self.session = session
 
     async def get_by_params(self, **params) -> list[Model]:
-        result = await run_in_threadpool(
-            self.session.execute, self.queryset, params
+        rows = await asyncio.to_thread(
+            lambda: self.session.execute(self.queryset, params).all()
         )
-        return [self.model.model_validate(row) for row in result.all()]
+        return [self.model.model_validate(row) for row in rows]

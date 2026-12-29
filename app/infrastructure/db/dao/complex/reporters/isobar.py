@@ -50,8 +50,7 @@ class IsobarReporter:
             stock = tg.create_task(
                 _timed(
                     "stock",
-                    self.stock.read_one(
-                        key="stock",
+                    self.stock.read_stock(
                         stock_date=stock_date,
                         on_date=on_date,
                     ),
@@ -61,8 +60,7 @@ class IsobarReporter:
             succeeded = tg.create_task(
                 _timed(
                     "succeeded",
-                    self.tests.read_one(
-                        key="succeeded",
+                    self.tests.read_succeeded(
                         date_from=previous_date,
                         date_to=on_date,
                     ),
@@ -72,8 +70,7 @@ class IsobarReporter:
             failed = tg.create_task(
                 _timed(
                     "failed",
-                    self.tests.read_one(
-                        key="failed",
+                    self.tests.read_failed(
                         date_from=previous_date,
                         date_to=on_date,
                     ),

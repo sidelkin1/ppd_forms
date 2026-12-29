@@ -1,9 +1,9 @@
+import asyncio
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Generic, TypeVar
 
 import pandas as pd
-from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 Model = TypeVar("Model", bound=BaseModel, covariant=True, contravariant=False)
@@ -29,7 +29,7 @@ class BaseDAO(AbstractBaseDAO[Model]):
         self.column_names = column_names
 
     async def _get_all(self) -> pd.DataFrame:
-        df: pd.DataFrame = await run_in_threadpool(
+        df: pd.DataFrame = await asyncio.to_thread(
             pd.read_excel,  # type: ignore[arg-type]
             self.filepath,
             engine="calamine",

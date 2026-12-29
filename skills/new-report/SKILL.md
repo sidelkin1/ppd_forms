@@ -198,9 +198,10 @@ Rules:
 
 #### `app/infrastructure/db/dao/sql/reporters/<report>.py`
 
-Reporter class mapping keys to queries. Extends `OfmBaseDAO`:
+Reporter class with typed query methods. Extends `OfmBaseDAO` — store compiled querysets as private attributes and delegate to `self._query_all(...)` (for multi-query `read_all`) or `self._perform_query(...)` (for single-query `read_*`):
 
 ```python
+import pandas as pd
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.infrastructure.db.dao.sql.reporters.ofm import OfmBaseDAO
@@ -209,17 +210,30 @@ from app.infrastructure.db.dao.sql.reporters.querysets import xxx
 
 class XxxReporter(OfmBaseDAO):
     def __init__(self, pool: sessionmaker[Session]) -> None:
-        super().__init__(
-            {
-                "props": xxx.select_properties(),
-            },
-            pool,
-        )
+        super().__init__(pool)
+        self._props = xxx.select_properties()
+
+    async def read_all(
+        self,
+        *,
+        field_id: int,
+        reservoir_id: int,
+        well: str,
+    ) -> dict[str, pd.DataFrame]:
+        params = {
+            "field_id": field_id,
+            "reservoir_id": reservoir_id,
+            "well": well,
+        }
+        return await self._query_all({"props": (self._props, params)})
 ```
 
-Local reporter extends `LocalBaseDAO`:
+Local single-query reporter extends `LocalBaseDAO` and calls `self._perform_query(...)`:
 
 ```python
+from datetime import date
+
+import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.infrastructure.db.dao.sql.reporters.local import LocalBaseDAO
@@ -228,7 +242,15 @@ from app.infrastructure.db.dao.sql.reporters.querysets import xxx
 
 class XxxReporter(LocalBaseDAO):
     def __init__(self, pool: async_sessionmaker[AsyncSession]) -> None:
-        super().__init__({"props": xxx.select_properties()}, pool)
+        super().__init__(pool)
+        self._props = xxx.select_properties()
+
+    async def read_props(
+        self, *, date_from: date, date_to: date
+    ) -> pd.DataFrame:
+        return await self._perform_query(
+            self._props, {"date_from": date_from, "date_to": date_to}
+        )
 ```
 
 ### Edit
@@ -582,9 +604,10 @@ Goal: tests, mocks, fixtures.
 
 #### `tests/mocks/reporters.py` — mock Reporter
 
-Add a stub class:
+Add a stub class overriding the exact typed keyword-only method signature of `XxxReporter` (`read_all` or `read_*`):
 
 ```python
+import pandas as pd
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.infrastructure.db.dao.sql.reporters import XxxReporter
@@ -594,11 +617,18 @@ class XxxMock(XxxReporter):
     def __init__(self, pool: sessionmaker[Session] | None = None) -> None:
         pass
 
-    async def read_all(self, **params) -> dict[str, pd.DataFrame]:
+    async def read_all(
+        self,
+        *,
+        field_id: int,
+        reservoir_id: int,
+        well: str,
+    ) -> dict[str, pd.DataFrame]:
         return {
             "props": pd.DataFrame({
-                "field": ["TestField"],
-                "well": [params.get("well", "TEST")],
+                "field": [f"F{field_id}"],
+                "reservoir": [f"R{reservoir_id}"],
+                "well": [well],
                 ...
             }),
         }

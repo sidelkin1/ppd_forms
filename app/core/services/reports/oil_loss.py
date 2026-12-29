@@ -52,7 +52,7 @@ def _process_data(df: pd.DataFrame, date_to: date) -> pd.DataFrame:
 async def oil_loss_report(
     task: TaskOilLoss, path: Path, deps: OilLossDeps
 ) -> None:
-    df = await deps.dao.read_one(
+    df = await deps.dao.read_mer(
         date_from=task.date_from, date_to=task.date_to
     )
     df = await deps.pool.run(_process_data, df, task.date_to)

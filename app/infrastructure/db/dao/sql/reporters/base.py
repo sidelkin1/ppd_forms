@@ -1,5 +1,7 @@
 import asyncio
-from typing import Generic, TypeVar
+from abc import ABC, abstractmethod
+from collections.abc import Mapping
+from typing import Any, Generic, TypeVar
 
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -14,30 +16,28 @@ Pool = TypeVar(
 )
 
 
-class BaseDAO(Generic[Pool]):
-    def __init__(
-        self, querysets: dict[str, Select | CompoundSelect], pool: Pool
-    ) -> None:
-        self.querysets = list(querysets.values())
-        self.keys = list(querysets.keys())
+class BaseDAO(ABC, Generic[Pool]):
+    def __init__(self, pool: Pool) -> None:
         self.pool = pool
 
+    @abstractmethod
     async def _perform_query(
-        self, queryset: Select | CompoundSelect, **params
+        self,
+        queryset: Select | CompoundSelect,
+        params: Mapping[str, Any] | None = None,
     ) -> pd.DataFrame:
         raise NotImplementedError
 
-    async def read_one(
-        self, *, key: str | None = None, **params
-    ) -> pd.DataFrame:
-        queryset = self.querysets[self.keys.index(key) if key else 0]
-        df = await self._perform_query(queryset, **params)
-        return df
-
-    async def read_all(self, **params) -> dict[str, pd.DataFrame]:
+    async def _query_all(
+        self,
+        queries: Mapping[
+            str,
+            tuple[Select | CompoundSelect, Mapping[str, Any] | None],
+        ],
+    ) -> dict[str, pd.DataFrame]:
         async with asyncio.TaskGroup() as tg:
-            tasks = [
-                tg.create_task(self.read_one(key=key, **params))
-                for key in self.keys
-            ]
-        return dict(zip(self.keys, (task.result() for task in tasks)))
+            tasks = {
+                key: tg.create_task(self._perform_query(stmt, params))
+                for key, (stmt, params) in queries.items()
+            }
+        return {key: task.result() for key, task in tasks.items()}

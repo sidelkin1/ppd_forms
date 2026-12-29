@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import re
 from datetime import date
@@ -6,7 +7,6 @@ from typing import Any, cast
 
 import openpyxl
 import pandas as pd
-from fastapi.concurrency import run_in_threadpool
 from openpyxl.drawing.image import Image
 from openpyxl.drawing.spreadsheet_drawing import OneCellAnchor, TwoCellAnchor
 from openpyxl.reader.excel import SUPPORTED_FORMATS
@@ -244,4 +244,4 @@ class WellTestReporter:
                     exc_info=error,
                     extra={"path": self.path},
                 )
-        return await run_in_threadpool(self._get_results)
+        return await asyncio.to_thread(self._get_results)

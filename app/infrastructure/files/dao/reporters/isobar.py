@@ -1,10 +1,10 @@
+import asyncio
 import logging
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from fastapi.concurrency import run_in_threadpool
 
 from app.infrastructure.db.mappers import ReplaceMappers
 
@@ -127,4 +127,4 @@ class IsobarReporter:
         return unique[[*self.columns, "well_nb"]].reset_index(drop=True)
 
     async def read_previous(self) -> pd.DataFrame:
-        return await run_in_threadpool(self._read_previous)
+        return await asyncio.to_thread(self._read_previous)

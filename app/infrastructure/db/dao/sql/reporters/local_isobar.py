@@ -12,12 +12,22 @@ _PREVIOUS_BATCH_SIZE = 10_000  # 40 000 параметров — ниже лим
 
 class LocalIsobarReporter(LocalBaseDAO):
     def __init__(self, pool: async_sessionmaker[AsyncSession]) -> None:
-        super().__init__(
-            {
-                "succeeded": isobar.select_succeeded_tests(),
-                "failed": isobar.select_failed_tests(),
-            },
-            pool,
+        super().__init__(pool)
+        self._succeeded = isobar.select_succeeded_tests()
+        self._failed = isobar.select_failed_tests()
+
+    async def read_succeeded(
+        self, *, date_from: date, date_to: date
+    ) -> pd.DataFrame:
+        return await self._perform_query(
+            self._succeeded, {"date_from": date_from, "date_to": date_to}
+        )
+
+    async def read_failed(
+        self, *, date_from: date, date_to: date
+    ) -> pd.DataFrame:
+        return await self._perform_query(
+            self._failed, {"date_from": date_from, "date_to": date_to}
         )
 
     async def read_previous(

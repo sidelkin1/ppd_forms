@@ -69,7 +69,7 @@ def _process_data(df: pd.DataFrame, delimiter: str) -> pd.DataFrame:
 async def profile_report(
     task: TaskProfile, path: Path, deps: ProfileDeps
 ) -> None:
-    df = await deps.dao.read_one(
+    df = await deps.dao.read_profile(
         date_from=task.date_from, date_to=task.date_to
     )
     df = await deps.pool.run(_process_data, df, deps.delimiter)

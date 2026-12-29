@@ -1,7 +1,7 @@
+import asyncio
 from pathlib import Path
 
 import pandas as pd
-from fastapi.concurrency import run_in_threadpool
 
 
 class MmbReporter:
@@ -68,7 +68,7 @@ class MmbReporter:
         self.path = path
 
     async def get_description(self) -> pd.DataFrame:
-        df: pd.DataFrame = await run_in_threadpool(
+        df: pd.DataFrame = await asyncio.to_thread(
             pd.read_excel,  # type: ignore[arg-type]
             self.path,
             converters=self.converters,

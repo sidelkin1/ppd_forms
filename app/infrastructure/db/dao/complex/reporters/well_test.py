@@ -44,8 +44,7 @@ class WellTestHistoryReporter:
         self, field: str, well: str, end_date: date, gtm_period: int
     ) -> pd.DataFrame:
         date_from = end_date.replace(day=1) - relativedelta(months=gtm_period)
-        return await self.history.read_one(
-            key="gtm",
+        return await self.history.read_gtms(
             field=self.mappers.field[field],
             well=self.mappers.well[well],
             date_from=date_from,
@@ -55,8 +54,7 @@ class WellTestHistoryReporter:
     async def get_well_tests(
         self, field: str, well: str, reservoirs: list[str], report_date: date
     ) -> pd.DataFrame:
-        return await self.history.read_one(
-            key="gdis",
+        return await self.history.read_tests(
             field=self.mappers.field[field],
             well=self.mappers.well_no_branch[well],
             reservoirs=[
@@ -68,8 +66,7 @@ class WellTestHistoryReporter:
     async def get_neighbs(
         self, field: str, well: str, reservoirs: list[str], radius: float
     ) -> pd.DataFrame:
-        return await self.ofm.read_one(
-            key="neighbs",
+        return await self.ofm.read_neighbs(
             field=field,
             well=well,
             reservoirs=reservoirs,
@@ -86,8 +83,7 @@ class WellTestHistoryReporter:
     ) -> pd.DataFrame:
         uids = list(map("".join, zip(fields, wells, reservoirs)))
         date_from = end_date.replace(day=1) - relativedelta(years=gdis_period)
-        return await self.history.read_one(
-            key="neighbs",
+        return await self.history.read_neighb_tests(
             uids=uids,
             date_from=date_from,
             report_date=end_date,
@@ -96,8 +92,7 @@ class WellTestHistoryReporter:
     async def get_pvt(
         self, field: str, well: str, reservoirs: list[str]
     ) -> pd.DataFrame:
-        return await self.ofm.read_one(
-            key="pvt",
+        return await self.ofm.read_pvt(
             field=field,
             well=well,
             reservoirs=reservoirs,
@@ -119,8 +114,7 @@ class WellTestHistoryReporter:
         history_start = _history_start(tests)
         if history_start is None:
             return pd.DataFrame(columns=list(PERF_COLUMNS))
-        return await self.ofm.read_one(
-            key="perfs",
+        return await self.ofm.read_perfs(
             fields=[field],
             wells=[well],
             cids=reservoirs,
@@ -211,8 +205,7 @@ class WellTestReporter(WellTestHistoryReporter):
         объект, дата»: у одного исследования может быть несколько
         объектов. Если ствол не найден, остаётся базовая скважина.
         """
-        branches = await self.ofm.read_one(
-            key="branches",
+        branches = await self.ofm.read_branches(
             fields=[result["field"]],
             well=result["well"],
             cids=[result["reservoir"]],

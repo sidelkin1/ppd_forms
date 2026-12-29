@@ -26,9 +26,10 @@ class OppPerYearMock(OppPerYearReporter):
     def __init__(self, pool: sessionmaker[Session] | None = None) -> None:
         pass
 
-    async def read_one(
-        self, *, key: str | None = None, **params
+    async def read_profiles(
+        self, *, date_from: date, date_to: date
     ) -> pd.DataFrame:
+        del date_from, date_to
         return pd.DataFrame(
             {
                 "field": ["F1", "F2"],
@@ -207,7 +208,14 @@ class OwcRespMock(OwcRespReporter):
         """Необязательное свойство: пусто, если OFM его не отдал."""
         return None if self.empty_optional else value
 
-    async def read_all(self, **params) -> dict[str, pd.DataFrame]:
+    async def read_all(
+        self,
+        *,
+        field_id: int,
+        reservoir_id: int,
+        well: str,
+        on_date: date,
+    ) -> dict[str, pd.DataFrame]:
         self.read_all_calls += 1
         # NULL из ТР/МЭР приходит как NaN числовой колонки read_sql_query
         rates_missing = self.empty_rates or self.empty_optional
@@ -221,11 +229,11 @@ class OwcRespMock(OwcRespReporter):
         props = pd.DataFrame(
             {
                 # идентификация скважины и объекта есть всегда
-                "field": [f"F{params['field_id']}"],
-                "well": [params["well"]],
-                "branch": [f"{params['well']}B1"],
-                "reservoir": [f"R{params['reservoir_id']}"],
-                "on_date": [pd.to_datetime(params["on_date"])],
+                "field": [f"F{field_id}"],
+                "well": [well],
+                "branch": [f"{well}B1"],
+                "reservoir": [f"R{reservoir_id}"],
+                "on_date": [pd.to_datetime(on_date)],
                 # ниже — свойства, которых в OFM может не быть
                 "elevation": [self._optional(10.0)],
                 "abs_depth_owc": [self._optional(100.0)],
@@ -294,12 +302,59 @@ class LocalWellTestMock(LocalWellTestReporter):
         self.tests = tests
         self.calls: list[dict[str, Any]] = []
 
-    async def read_one(
-        self, *, key: str | None = None, **params: Any
+    async def read_gtms(
+        self,
+        *,
+        field: str,
+        well: str,
+        date_from: date,
+        date_to: date,
     ) -> pd.DataFrame:
-        self.calls.append({"key": key, **params})
-        if key == "gdis":
-            return self.tests
+        self.calls.append(
+            {
+                "method": "read_gtms",
+                "field": field,
+                "well": well,
+                "date_from": date_from,
+                "date_to": date_to,
+            }
+        )
+        return pd.DataFrame()
+
+    async def read_tests(
+        self,
+        *,
+        field: str,
+        well: str,
+        reservoirs: Sequence[str],
+        report_date: date,
+    ) -> pd.DataFrame:
+        self.calls.append(
+            {
+                "method": "read_tests",
+                "field": field,
+                "well": well,
+                "reservoirs": list(reservoirs),
+                "report_date": report_date,
+            }
+        )
+        return self.tests
+
+    async def read_neighb_tests(
+        self,
+        *,
+        uids: Sequence[str],
+        date_from: date,
+        report_date: date,
+    ) -> pd.DataFrame:
+        self.calls.append(
+            {
+                "method": "read_neighb_tests",
+                "uids": list(uids),
+                "date_from": date_from,
+                "report_date": report_date,
+            }
+        )
         return pd.DataFrame()
 
 
@@ -315,58 +370,117 @@ class OfmWellTestMock(OfmWellTestReporter):
         self.calls: list[dict[str, Any]] = []
         self.found = found or {}
 
-    async def read_one(
-        self, *, key: str | None = None, **params: Any
+    async def read_branches(
+        self,
+        *,
+        fields: Sequence[str],
+        well: str,
+        cids: Sequence[str],
+        end_date: date,
     ) -> pd.DataFrame:
-        self.calls.append({"key": key, **params})
-        if key == "branches":
-            branch = self.found.get(
-                (params["well"], params["cids"][0], params["end_date"])
-            )
-            if branch is None:
-                return pd.DataFrame(columns=["branch"])
-            return pd.DataFrame({"branch": [branch]})
-        if key == "perfs":
-            # на дату истории работали два ствола, выбирается W1B2
-            return pd.DataFrame(
-                {
-                    "field": ["F1", "F1"],
-                    "well": ["W1", "W1"],
-                    "reservoir": ["R1", "R1"],
-                    "branch": ["W1B1", "W1B2"],
-                    "comp_date": [date(2026, 1, 1), date(2026, 1, 1)],
-                    "close_date": [None, None],
-                }
-            )
-        if key == "neighbs":
-            # схема как у select_ofm_neighbs: расстояние входит в выборку
-            return pd.DataFrame(
-                {
-                    "field": ["F1"],
-                    "well": ["W1"],
-                    "reservoir": ["R1"],
-                    "distance": [0.5],
-                }
-            )
-        if key == "pvt":
-            # схема как у select_pvt_props: объект и давления насыщения
-            return pd.DataFrame(
-                {
-                    "reservoir": ["R1"],
-                    "p_init": [150.0],
-                    "p_bubble": [100.0],
-                }
-            )
-        return pd.DataFrame()
+        self.calls.append(
+            {
+                "method": "read_branches",
+                "fields": list(fields),
+                "well": well,
+                "cids": list(cids),
+                "end_date": end_date,
+            }
+        )
+        branch = self.found.get((well, cids[0], end_date))
+        if branch is None:
+            return pd.DataFrame(columns=["branch"])
+        return pd.DataFrame({"branch": [branch]})
+
+    async def read_perfs(
+        self,
+        *,
+        fields: Sequence[str],
+        wells: Sequence[str],
+        cids: Sequence[str],
+        history_start: date,
+    ) -> pd.DataFrame:
+        self.calls.append(
+            {
+                "method": "read_perfs",
+                "fields": list(fields),
+                "wells": list(wells),
+                "cids": list(cids),
+                "history_start": history_start,
+            }
+        )
+        # на дату истории работали два ствола, выбирается W1B2
+        return pd.DataFrame(
+            {
+                "field": ["F1", "F1"],
+                "well": ["W1", "W1"],
+                "reservoir": ["R1", "R1"],
+                "branch": ["W1B1", "W1B2"],
+                "comp_date": [date(2026, 1, 1), date(2026, 1, 1)],
+                "close_date": [None, None],
+            }
+        )
+
+    async def read_neighbs(
+        self,
+        *,
+        field: str,
+        well: str,
+        reservoirs: Sequence[str],
+        radius: float,
+    ) -> pd.DataFrame:
+        self.calls.append(
+            {
+                "method": "read_neighbs",
+                "field": field,
+                "well": well,
+                "reservoirs": list(reservoirs),
+                "radius": radius,
+            }
+        )
+        # схема как у select_ofm_neighbs: расстояние входит в выборку
+        return pd.DataFrame(
+            {
+                "field": ["F1"],
+                "well": ["W1"],
+                "reservoir": ["R1"],
+                "distance": [0.5],
+            }
+        )
+
+    async def read_pvt(
+        self,
+        *,
+        field: str,
+        well: str,
+        reservoirs: Sequence[str],
+    ) -> pd.DataFrame:
+        self.calls.append(
+            {
+                "method": "read_pvt",
+                "field": field,
+                "well": well,
+                "reservoirs": list(reservoirs),
+            }
+        )
+        # схема как у select_pvt_props: объект и давления насыщения
+        return pd.DataFrame(
+            {
+                "reservoir": ["R1"],
+                "p_init": [150.0],
+                "p_bubble": [100.0],
+            }
+        )
 
 
 class OfmIsobarMock(OfmIsobarReporter):
     def __init__(self, pool: sessionmaker[Session] | None = None) -> None:
         pass
 
-    async def read_one(
-        self, *, key: str | None = None, **params: Any
+    async def read_stock(
+        self, *, stock_date: date, on_date: date
     ) -> pd.DataFrame:
+        del stock_date, on_date
         # W2B1 — прежний ствол W2: квартальный замер W2 должен попасть в него.
         # W6 — ствол с открытым НЛД-интервалом, W7 — обычная открытая
         # перфорация: у обоих давлений техрежима нет.

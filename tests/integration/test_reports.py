@@ -382,8 +382,7 @@ async def test_reports(
 async def test_isobar_local_queries(reporters: ReporterFactoryMock):
     reporter = reporters.local_isobar()
 
-    succeeded = await reporter.read_one(
-        key="succeeded",
+    succeeded = await reporter.read_succeeded(
         date_from=date(2019, 1, 1),
         date_to=date(2021, 1, 1),
     )

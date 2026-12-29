@@ -1,8 +1,8 @@
+import asyncio
 from datetime import date
 from pathlib import Path
 
 import pandas as pd
-from fastapi.concurrency import run_in_threadpool
 
 from app.infrastructure.db.mappers import ReplaceMappers
 
@@ -76,5 +76,5 @@ class MatrixReporter:
     async def get_wells(
         self, *, date_from: date, date_to: date
     ) -> pd.DataFrame | None:
-        df = await run_in_threadpool(self._load_wells, date_from, date_to)
+        df = await asyncio.to_thread(self._load_wells, date_from, date_to)
         return df

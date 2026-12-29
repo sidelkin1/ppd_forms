@@ -3,6 +3,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pandas as pd
+from openpyxl.utils.escape import unescape
 
 RESERVOIRS_WELLS_SEPARATOR = ":"
 NARROW_EXCEL_WIDTH = 71
@@ -15,7 +16,7 @@ _pattern = re.compile(
 
 def convert_neighbs_factory(delimiter: str) -> Callable[[Any], str]:
     def convert_neighbs(input_: Any) -> str:
-        input_ = str(input_).replace("_x000D_", "")  # FIXME more robust way
+        input_ = unescape(str(input_)).replace("\r", "")
         if groups := [m.groupdict() for m in _pattern.finditer(input_)]:
             return RESERVOIRS_WELLS_SEPARATOR.join(
                 (

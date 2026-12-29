@@ -1,5 +1,7 @@
-from app.infrastructure.db.mappers.base import WordOrder
-from app.infrastructure.db.mappers.simple import ReplaceDict, SimpleMapper
+from app.infrastructure.db.mappers.base import BaseMapper, WordOrder
+from app.infrastructure.db.mappers.simple import ReplaceDict
+
+LayerReplaceDict = dict[str, list[WordOrder]]
 
 
 def flatten(iterable):
@@ -13,7 +15,7 @@ def flatten(iterable):
             yield value
 
 
-class LayerMapper(SimpleMapper):
+class LayerMapper(BaseMapper):
     def __init__(
         self,
         *,
@@ -21,16 +23,16 @@ class LayerMapper(SimpleMapper):
         **kwargs,
     ) -> None:
         super().__init__(**kwargs)
+        self.replace: LayerReplaceDict = {}
         self.update(replace)
 
-    def prepare_replace(self, replace: ReplaceDict):
-        for key, value in replace.items():
-            replace[key] = self.split_words(
-                value[self.WORD],
-                value[self.ORDER],
-            )
+    def prepare_replace(self, replace: ReplaceDict) -> LayerReplaceDict:
+        return {
+            key: self.split_words(value[self.WORD], value[self.ORDER])
+            for key, value in replace.items()
+        }
 
-    def remake_replace(self, replace: ReplaceDict):
+    def remake_replace(self, replace: LayerReplaceDict) -> None:
         for key, pairs in replace.items():
             replace[key] = list(
                 flatten(
@@ -41,12 +43,9 @@ class LayerMapper(SimpleMapper):
     def replace_word(
         self, word: WordOrder, max_order: int
     ) -> tuple[WordOrder, int]:
-        word = self.replace.get(word[self.WORD], [word])
-        max_pair_order = max(
-            pair[self.ORDER]  # type: ignore[index]
-            for pair in word
-        )
-        return word, max(max_order, max_pair_order)
+        replaced = self.replace.get(word[self.WORD], [word])
+        max_pair_order = max(pair[self.ORDER] for pair in replaced)
+        return replaced, max(max_order, max_pair_order)  # type: ignore[return-value]
 
     def unique_words(self, result: list[WordOrder]) -> list[WordOrder]:
         return super().unique_words(flatten(result))
@@ -63,10 +62,10 @@ class LayerMapper(SimpleMapper):
         full: bool = False,
     ) -> None:
         if replace:
-            self.prepare_replace(replace)
+            prepared = self.prepare_replace(replace)
             if full:
-                self.replace = replace
+                self.replace = prepared
             else:
-                self.replace.update(replace)
+                self.replace.update(prepared)
             self.remake_replace(self.replace)
         self.invalidate()

@@ -3,6 +3,7 @@ import re
 from app.infrastructure.db.dao import local
 from app.infrastructure.db.mappers import (
     BaseMapper,
+    LayerMapper,
     RegexMapper,
     SimpleMapper,
     field_mapper,
@@ -16,7 +17,7 @@ from app.infrastructure.db.mappers import (
 
 
 async def _update_simple_mapper(
-    mapper: SimpleMapper, dao: local.SimpleReplaceDAO
+    mapper: SimpleMapper | LayerMapper, dao: local.SimpleReplaceDAO
 ) -> None:
     objs = await dao.get_all()
     mapper.update(

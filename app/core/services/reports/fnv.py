@@ -1,15 +1,19 @@
+import asyncio
+import logging
+import math
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from shutil import make_archive
-from typing import cast
 
 import aiofiles
 import numpy as np
 import pandas as pd
-from structlog.stdlib import BoundLogger
 
 from app.core.models.dto import TaskFNV, UneftFieldDB
+from app.core.services.reports.log.bound import BoundLogger
 from app.core.services.reports.log.context import LogContext
+from app.core.utils.process_pool import ProcessPoolManager
 from app.infrastructure.db.dao.sql.reporters import FnvReporter
 
 """
@@ -20,215 +24,357 @@ https://github.com/TsepelevVP/PyOraFNV
 .. commit:: 49632e9 Исправлена ошибка с PERFORATION и GDI на одну дату
 """
 
+_LOG_SEPARATOR = "-" * 160
+_ORIGIN_DATE = "1900-01-01"
+_CONTOUR_STEPS = 50
+_CONTOUR_ANGLES = np.arange(_CONTOUR_STEPS + 1, dtype=np.float64) * (
+    2.0 * np.pi / _CONTOUR_STEPS
+)
+_UNIT_COS = np.cos(_CONTOUR_ANGLES)
+_UNIT_SIN = np.sin(_CONTOUR_ANGLES)
+
 
 class FnvException(Exception):
     pass
 
 
-def _prepare_profile(poro: pd.DataFrame) -> pd.DataFrame:
-    hmin = poro["ktop"].min()
-    hmax = poro["kbot"].max()
-    profile = pd.DataFrame(
-        columns=[
-            "MD",
-            "layer_name",
-            "cid",
-            "xcoord",
-            "ycoord",
-            "poro",
-            "h_eff",
-        ]
+@dataclass(frozen=True, slots=True)
+class FnvDeps:
+    dao: FnvReporter
+    pool: ProcessPoolManager
+
+
+@dataclass(frozen=True, slots=True)
+class FnvLogEntry:
+    level: int
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class FnvFieldData:
+    field_name: str
+    well_names: pd.DataFrame
+    layers: pd.DataFrame
+    poro: pd.DataFrame
+    events: pd.DataFrame
+    monthly_inj: pd.DataFrame
+
+
+@dataclass(frozen=True, slots=True)
+class FnvResult:
+    layer_contours: dict[tuple[str, str], list[np.ndarray]]
+    wells_with_profiles: int
+    logs: list[FnvLogEntry]
+
+
+@dataclass(slots=True)
+class _WellProfile:
+    hmin: int
+    hmax: int
+    layer_name: np.ndarray
+    cid: np.ndarray
+    xcoord: np.ndarray
+    ycoord: np.ndarray
+    poro: np.ndarray
+    h_eff: np.ndarray
+
+
+def _log(
+    logs: list[FnvLogEntry], level: int, template: str, *args: object
+) -> None:
+    message = template % args if args else template
+    logs.append(FnvLogEntry(level=level, message=message))
+
+
+def _index_frames_by_uwi(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    if df.empty or "uwi" not in df.columns:
+        return {}
+    return {
+        str(uwi): group.drop(columns=["uwi"]).reset_index(drop=True)
+        for uwi, group in df.groupby("uwi", sort=False)
+    }
+
+
+def _index_inj_by_uwi(
+    df: pd.DataFrame,
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    if df.empty or "uwi" not in df.columns:
+        return {}
+    all_dates = pd.to_datetime(df["dat_rep"]).to_numpy(dtype="datetime64[ns]")
+    all_waters = df["water"].fillna(0.0).to_numpy(dtype=np.float64)
+    indexed: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for uwi, positions in df.groupby("uwi", sort=False).indices.items():
+        dates = all_dates[positions]
+        waters = all_waters[positions]
+        valid = ~np.isnat(dates)
+        dates = dates[valid]
+        waters = waters[valid]
+        order = np.argsort(dates, kind="mergesort")
+        indexed[str(uwi)] = (dates[order], waters[order])
+    return indexed
+
+
+def _sum_interval_water(
+    inj: tuple[np.ndarray, np.ndarray] | None,
+    date_from: str,
+    date_to: str,
+) -> float:
+    if inj is None:
+        return 0.0
+    dates, waters = inj
+    lo = int(
+        np.searchsorted(dates, np.datetime64(date_from, "ns"), side="left")
     )
-    # не нужен self.max+1, т.к. интервал определеяется минимальной глубиной
-    profile["MD"] = range(hmin, hmax)
-    profile["h_eff"] = 0.0
-    profile["layer_name"] = ""
-    return profile
+    hi = int(np.searchsorted(dates, np.datetime64(date_to, "ns"), side="left"))
+    if hi <= lo:
+        return 0.0
+    return float(waters[lo:hi].sum())
 
 
-def _fill_properties(
-    profile: pd.DataFrame, poro: pd.DataFrame
-) -> pd.DataFrame:
-    for _, row in poro.iterrows():
-        # закрывающее < , т.к. интервал определяется минимальной глубиной
-        flt = (profile["MD"] >= row["ktop"]) & (profile["MD"] < row["kbot"])
-        profile.loc[flt, "layer_name"] = row["layer_name"]
-        profile.loc[flt, "cid"] = row["cid"]
-        profile.loc[flt, "xcoord"] = row["xcoord"]
-        profile.loc[flt, "ycoord"] = row["ycoord"]
-        profile.loc[flt, "poro"] = row["poro"]
-        profile.loc[flt, "h_eff"] = row["h"]
-    return profile
+def _depth_slice(hmin: int, size: int, top: int, base: float) -> slice:
+    start = max(0, top - hmin)
+    stop = min(size, math.ceil(base) - hmin)
+    if start >= stop:
+        return slice(0, 0)
+    return slice(start, stop)
 
 
-async def _fill_events(
-    profile: pd.DataFrame, events: pd.DataFrame, logger: BoundLogger
-) -> pd.DataFrame:
-    profile["last_perf"] = 0.0
-    profile["1900-01-01"] = 0.0
-    # флаг для обработки случая совпадения дат GDI
-    # и PERFORATION/SQUEEZE - заносим только что-то одно
-    # если сначала встретится PERF/SQ, то GDI будут игнорироваться,
-    # если раньше GDI, то игорироваться будет PERF/SQ
-    сolumnIsGDI = False
-    for _, row in events.iterrows():
-        # в ГДИ часто негерметы обозначают интервалом
-        # с одинаковымы глубинами :(
-        # ? возможно лучше вместо +0.1 делать base = self.hmax
-        if row["top"] == row["base"]:
-            row["base"] = row["base"] + 0.1
-            # row['base'] = self.hmax
-        flt = (profile["MD"] >= row["top"]) & (profile["MD"] < row["base"])
-        # данные об одном событии приходят в нескольких строках events
-        # если нет еще столбца с такой датой -
-        # значит событие пришло в первый раз
-        if row["date_op"] not in profile.columns:
-            if row["type_action"] == "GDI":
-                # если GDI - обнуляем
-                profile[row["date_op"]] = 0.0
-                # снимаем флаг = заполняем GDI
-                сolumnIsGDI = True
-            else:
-                # если перфорация или заливка -
-                # берем последний актуальный профиль по перфорациям
-                profile[row["date_op"]] = profile["last_perf"]
-                # выставляем флаг, что заполняем перфорацию/заливку
-                сolumnIsGDI = False
-        # разбираем события
-        if сolumnIsGDI:
-            if row["type_action"] == "GDI":
-                # ГДИ - добавляем долю притока из ГДИ
-                # делим на количество единичных интервалов,
-                # т.к. профиль по ГДИ дается на весь интервал притока целиком
-                # можно для надежности взять
-                # self.profile.loc[flt, row['date_op']].count(),
-                # но вычисление по глубинам должно быть быстрее
-                profile.loc[flt, row["date_op"]] = row["prof"] / (
-                    row["base"] - row["top"]
-                )
+def _build_properties(poro: pd.DataFrame) -> _WellProfile:
+    ktop = poro["ktop"].mul(100).fillna(0).astype("int").to_numpy()
+    kbot = poro["kbot"].mul(100).fillna(0).astype("int").to_numpy()
+    hmin = int(ktop.min())
+    hmax = int(kbot.max())
+    # не нужен hmax+1, т.к. интервал определяется минимальной глубиной
+    size = max(0, hmax - hmin)
+
+    layer_name = np.full(size, "", dtype=object)
+    cid = np.full(size, None, dtype=object)
+    xcoord = np.full(size, np.nan, dtype=np.float64)
+    ycoord = np.full(size, np.nan, dtype=np.float64)
+    poro_arr = np.full(size, np.nan, dtype=np.float64)
+    h_eff = np.zeros(size, dtype=np.float64)
+
+    x_vals = poro["xcoord"].to_numpy(dtype=np.float64, na_value=np.nan)
+    y_vals = poro["ycoord"].to_numpy(dtype=np.float64, na_value=np.nan)
+    p_vals = poro["poro"].to_numpy(dtype=np.float64, na_value=np.nan)
+    h_vals = poro["h"].to_numpy(dtype=np.float64, na_value=0.0)
+
+    for t, b, lname, cid_val, xv, yv, pv, hv in zip(
+        ktop,
+        kbot,
+        poro["layer_name"].to_numpy(),
+        poro["cid"].to_numpy(),
+        x_vals,
+        y_vals,
+        p_vals,
+        h_vals,
+    ):
+        sl = _depth_slice(hmin, size, int(t), int(b))
+        layer_name[sl] = lname
+        cid[sl] = cid_val
+        xcoord[sl] = xv
+        ycoord[sl] = yv
+        poro_arr[sl] = pv
+        h_eff[sl] = hv
+
+    return _WellProfile(
+        hmin=hmin,
+        hmax=hmax,
+        layer_name=layer_name,
+        cid=cid,
+        xcoord=xcoord,
+        ycoord=ycoord,
+        poro=poro_arr,
+        h_eff=h_eff,
+    )
+
+
+def _apply_event_row(
+    profile: _WellProfile,
+    date_cols: dict[str, np.ndarray],
+    last_perf: np.ndarray,
+    column_is_gdi: bool,
+    row: tuple[str, str, int, int, float],
+    logs: list[FnvLogEntry],
+) -> tuple[bool, np.ndarray]:
+    date_op, type_action, top, base_int, prof = row
+    size = len(profile.layer_name)
+    # в ГДИ часто негерметы обозначают интервалом с одинаковыми глубинами
+    base: float = top + 0.1 if top == base_int else base_int
+    sl = _depth_slice(profile.hmin, size, top, base)
+
+    if date_op not in date_cols:
+        if type_action == "GDI":
+            date_cols[date_op] = np.zeros(size, dtype=np.float64)
+            column_is_gdi = True
         else:
-            if row["type_action"] == "PERFORATION":
-                # перфорация - добавляем вскрытую мощность
-                profile.loc[flt, row["date_op"]] = 1.0
-                # заменяем последнее состояние перфораций
-                profile["last_perf"] = profile[row["date_op"]]
-            elif row["type_action"] == "SQUEEZE":
-                # заливка - обнуляем приток
-                profile.loc[flt, row["date_op"]] = 0.0
-                # заменяем последнее состояние перфораций
-                profile["last_perf"] = profile[row["date_op"]]
-        # выводим данные по получившемуся профилю в лог
-        log_df = profile.loc[flt, "layer_name"].unique()
-        # в лог ставится пометка об игноре события, если GDI и PERF в одну дату
-        ignoreFlag = (
-            "*ignore* "
-            if (сolumnIsGDI != (row["type_action"] == "GDI"))
-            else ""
-        )  # это XOR
-        await logger.ainfo(
-            "Событие: %s (%s - %s): %s%s %s %s",
-            row["date_op"],
-            row["top"],
-            row["base"],
-            ignoreFlag,
-            row["type_action"],
-            "" if not row["prof"] else int(row["prof"] * 100),
-            log_df,
+            date_cols[date_op] = last_perf.copy()
+            column_is_gdi = False
+
+    if column_is_gdi:
+        if type_action == "GDI":
+            date_cols[date_op][sl] = prof / (base - top)
+    elif type_action == "PERFORATION":
+        date_cols[date_op][sl] = 1.0
+        last_perf = date_cols[date_op].copy()
+    elif type_action == "SQUEEZE":
+        date_cols[date_op][sl] = 0.0
+        last_perf = date_cols[date_op].copy()
+
+    log_layers = pd.unique(profile.layer_name[sl])
+    ignore_flag = (
+        "*ignore* " if (column_is_gdi != (type_action == "GDI")) else ""
+    )
+    _log(
+        logs,
+        logging.INFO,
+        "Событие: %s (%s - %s): %s%s %s %s",
+        date_op,
+        top,
+        base,
+        ignore_flag,
+        type_action,
+        "" if not prof else int(prof * 100),
+        log_layers,
+    )
+    return column_is_gdi, last_perf
+
+
+def _fill_events(
+    profile: _WellProfile,
+    events: pd.DataFrame,
+    as_of_date: date,
+    logs: list[FnvLogEntry],
+) -> dict[str, np.ndarray]:
+    size = len(profile.layer_name)
+    cutoff = as_of_date.strftime("%Y-%m-%d")
+    last_perf = np.zeros(size, dtype=np.float64)
+    date_cols: dict[str, np.ndarray] = {
+        _ORIGIN_DATE: np.zeros(size, dtype=np.float64)
+    }
+    # флаг для обработки совпадения дат GDI и PERFORATION/SQUEEZE:
+    # заносим только первый встретившийся тип, второй игнорируем
+    column_is_gdi = False
+
+    if not events.empty:
+        dates = (
+            pd.to_datetime(events["date_op"])
+            .dt.strftime("%Y-%m-%d")
+            .to_numpy()
         )
-    # добавить в профиль последний столбец с текущей датой -
-    # нужно будет при расчете закачки поинтервально
-    # обнуляем последний столбец
-    profile[date.today().strftime("%Y-%m-%d")] = 0.0
-    return profile
+        actions = events["type_action"].to_numpy()
+        tops = events["top"].mul(100).fillna(0).astype("int").to_numpy()
+        bases = events["base"].mul(100).fillna(0).astype("int").to_numpy()
+        profs = events["prof"].to_numpy(dtype=np.float64, na_value=0.0) * 0.01
+
+        for date_op, action, top, base_int, prof in zip(
+            dates, actions, tops, bases, profs
+        ):
+            if not isinstance(date_op, str) or date_op > cutoff:
+                continue
+            column_is_gdi, last_perf = _apply_event_row(
+                profile,
+                date_cols,
+                last_perf,
+                column_is_gdi,
+                (date_op, str(action), int(top), int(base_int), prof),
+                logs,
+            )
+
+    # последний столбец с датой отсечки нужен для последнего интервала закачки
+    date_cols[cutoff] = np.zeros(size, dtype=np.float64)
+    return date_cols
 
 
-def _normalize_profile(profile: pd.DataFrame) -> pd.DataFrame:
-    i_col_start = cast(int, profile.columns.get_loc("h_eff"))
-    for name, values in profile.iloc[:, i_col_start + 1 :].items():
-        total = np.sum(values)
-        if total == 0:
-            profile[name] = 0.0
+def _normalize_profiles(date_cols: dict[str, np.ndarray]) -> None:
+    for values in date_cols.values():
+        total = float(values.sum())
+        if total == 0.0:
+            values.fill(0.0)
         else:
-            profile[name] = profile[name] / total
-    return profile
+            values /= total
 
 
-async def _get_profile(
-    poro: pd.DataFrame, events: pd.DataFrame, logger: BoundLogger
-) -> pd.DataFrame:
-    poro["ktop"] = poro["ktop"].mul(100).fillna(0).astype("int")
-    poro["kbot"] = poro["kbot"].mul(100).fillna(0).astype("int")
-    events["top"] = events["top"].mul(100).fillna(0).astype("int")
-    events["base"] = events["base"].mul(100).fillna(0).astype("int")
-    events["date_op"] = events["date_op"].dt.strftime("%Y-%m-%d")
-    events["prof"] = events["prof"] * 0.01
-    profile = _prepare_profile(poro)
-    profile = _fill_properties(profile, poro)
-    profile = await _fill_events(profile, events, logger)
-    profile = _normalize_profile(profile)
-    return profile
-
-
-async def _calc_injection(
+def _calc_injection(
     uwi: str,
-    profile: pd.DataFrame,
-    dao: FnvReporter,
-    logger: BoundLogger,
-) -> pd.DataFrame:
-    await logger.ainfo("-" * 160)
-    await logger.ainfo(
+    profile: _WellProfile,
+    date_cols: dict[str, np.ndarray],
+    inj: tuple[np.ndarray, np.ndarray] | None,
+    logs: list[FnvLogEntry],
+) -> np.ndarray:
+    size = len(profile.layer_name)
+    md_min = profile.hmin / 100 if size else float("nan")
+    md_max = (profile.hmax - 1) / 100 if size else float("nan")
+    _log(logs, logging.INFO, _LOG_SEPARATOR)
+    _log(
+        logs,
+        logging.INFO,
         "Создан профиль долей закачки: %s (%s - %s)",
         uwi,
-        profile["MD"].min() / 100,
-        profile["MD"].max() / 100,
+        md_min,
+        md_max,
     )
-    await logger.ainfo("-" * 160)
-    i_start_col = cast(int, profile.columns.get_loc("last_perf")) + 1
-    # получаем профиль закачки - проходим все столбцы
-    # с датами (начинаются с i_start_col)
-    for index in range(i_start_col, len(profile.columns) - 1):
-        # этот столбец будет содержать профиль
-        # закачки по минимальным интервалам
-        # раньше было index+1 - это неверно!
-        # т.к. перфорации актуальны на начало интервала, а не на конец
-        # чтобы не добавлять после цикла вручную интервал до текущей даты,
-        # она была добавлена в WellProfile.init() последним столбцом
-        current = profile.columns[index]
-        # закачка за период между событиями
-        totwat = await dao.totwat(
-            uwi, profile.columns[index], profile.columns[index + 1]
-        )
-        # профиль притока по интервалу = доля закачки * на закачку
-        profile[current] = profile[current] * totwat
-        # сделать список названий пластов с непустым притоком в log_df
-        log_df = profile[profile[current] != 0]["layer_name"].unique()
-        await logger.ainfo(
+    _log(logs, logging.INFO, _LOG_SEPARATOR)
+
+    col_names = list(date_cols.keys())
+    total = np.zeros(size, dtype=np.float64)
+    for idx in range(len(col_names) - 1):
+        date_from = col_names[idx]
+        date_to = col_names[idx + 1]
+        totwat = _sum_interval_water(inj, date_from, date_to)
+        period = date_cols[date_from] * totwat
+        total += period
+        active_layers = pd.unique(profile.layer_name[period != 0])
+        _log(
+            logs,
+            logging.INFO,
             "%s Закачка (%s - %s) : %.0f, по профилю : %.0f %s",
             uwi,
-            profile.columns[index],
-            profile.columns[index + 1],
+            date_from,
+            date_to,
             totwat,
-            profile[current].sum(),
-            log_df,
+            float(period.sum()),
+            active_layers,
         )
-    # суммируем столбцы, начиная с 5-го
-    profile["total"] = profile.iloc[:, i_start_col:].sum(axis=1)
-    # вывести строки с непустым названием пласта и непустым последним столбцом
-    await logger.ainfo("-" * 160)
-    await logger.ainfo(
-        "%s Всего закачка по профилям: %s", uwi, profile["total"].sum()
+
+    _log(logs, logging.INFO, _LOG_SEPARATOR)
+    _log(
+        logs,
+        logging.INFO,
+        "%s Всего закачка по профилям: %s",
+        uwi,
+        float(total.sum()),
     )
-    await logger.adebug(
-        "Ненулевые профили закачки:\n%s",
-        profile[(profile["layer_name"] != "") & (profile.iloc[:, -1] > 0)],
+    nonzero_mask = (profile.layer_name != "") & (total > 0)
+    _log(
+        logs,
+        logging.DEBUG,
+        "%s Ненулевых интервалов закачки: %s (сумма: %.3f)",
+        uwi,
+        int(nonzero_mask.sum()),
+        float(total[nonzero_mask].sum()),
     )
-    return profile
+    return total
 
 
-async def _calc_radius(
-    uwi: str, profile: pd.DataFrame, logger: BoundLogger
+def _calc_radius(
+    uwi: str,
+    profile: _WellProfile,
+    total: np.ndarray,
+    logs: list[FnvLogEntry],
 ) -> pd.DataFrame:
-    layers_radius = profile.groupby(["layer_name"]).agg(
+    df = pd.DataFrame(
+        {
+            "layer_name": profile.layer_name,
+            "cid": profile.cid,
+            "xcoord": profile.xcoord,
+            "ycoord": profile.ycoord,
+            "total": total,
+            "poro": profile.poro,
+            "h_eff": profile.h_eff,
+        }
+    )
+    layers_radius = df.groupby(["layer_name"]).agg(
         {
             "cid": "first",
             "xcoord": "first",
@@ -238,157 +384,220 @@ async def _calc_radius(
             "h_eff": "mean",
         }
     )
-    layers_radius["radius"] = np.sqrt(
-        layers_radius["total"].astype("float64")
-        / (
-            np.pi
-            * layers_radius["poro"].astype("float64")
-            * layers_radius["h_eff"].astype("float64")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        layers_radius["radius"] = np.sqrt(
+            layers_radius["total"].astype("float64")
+            / (
+                np.pi
+                * layers_radius["poro"].astype("float64")
+                * layers_radius["h_eff"].astype("float64")
+            )
         )
+    layers_radius = (
+        layers_radius.infer_objects().replace([np.inf, -np.inf], 0).fillna(0)
     )
-    # заменяем не-числа на 0
-    layers_radius = layers_radius.infer_objects().fillna(0)
-    await logger.ainfo("-" * 160)
-    await logger.ainfo("%s Радиусы ФНВ по пластам:", uwi)
-    await logger.ainfo("\n%s", layers_radius.to_string())
+    _log(logs, logging.INFO, _LOG_SEPARATOR)
+    _log(logs, logging.INFO, "%s Радиусы ФНВ по пластам:", uwi)
+    _log(logs, logging.INFO, "\n%s", layers_radius.to_string())
     return layers_radius
 
 
-async def _calc_contours(
+def _calc_contours(
     uwi: str,
     layers_radius: pd.DataFrame,
     min_radius: float,
-    logger: BoundLogger,
-) -> pd.DataFrame:
-    result = pd.DataFrame(columns=["contour"], index=layers_radius.index)
-    await logger.ainfo("-" * 160)
-    # по всем строкам layers_radius
-    for index, row in layers_radius.iterrows():
-        r = row["radius"]
-        x = row["xcoord"]
-        y = row["ycoord"]
-        contour = []
+    logs: list[FnvLogEntry],
+) -> dict[str, np.ndarray]:
+    contours: dict[str, np.ndarray] = {}
+    _log(logs, logging.INFO, _LOG_SEPARATOR)
+    for layer_name, row in layers_radius.iterrows():
+        r = float(row["radius"])
+        x = float(row["xcoord"])
+        y = float(row["ycoord"])
         if r > min_radius:
-            contour = [
-                [
-                    r * np.cos(phi * 2 * np.pi / 50) + x,
-                    r * np.sin(phi * 2 * np.pi / 50) + y,
-                ]
-                for phi in range(51)
-            ]
-            await logger.ainfo(
-                "%s Круг для %s : (%s - %s) R = %s", uwi, index, x, y, r
+            contours[str(layer_name)] = np.column_stack(
+                (r * _UNIT_COS + x, r * _UNIT_SIN + y)
             )
-        result.loc[index, "contour"] = contour  # type:ignore[index]
-    result.columns = [uwi]  # type:ignore[assignment]
+            _log(
+                logs,
+                logging.INFO,
+                "%s Круг для %s : (%s - %s) R = %s",
+                uwi,
+                layer_name,
+                x,
+                y,
+                r,
+            )
+    return contours
+
+
+def _process_well(
+    uwi: str,
+    poro: pd.DataFrame | None,
+    events: pd.DataFrame | None,
+    inj: tuple[np.ndarray, np.ndarray] | None,
+    min_radius: float,
+    as_of_date: date,
+    logs: list[FnvLogEntry],
+) -> dict[str, np.ndarray]:
+    _log(logs, logging.INFO, _LOG_SEPARATOR)
+    _log(logs, logging.INFO, ">>> Скважина: %s", uwi)
+    _log(logs, logging.INFO, "Пористость: %s", uwi)
+    if poro is None or poro.empty:
+        raise FnvException("нет пористости")
+    _log(logs, logging.INFO, "\n%s", poro.to_string())
+    _log(logs, logging.INFO, "События: %s", uwi)
+
+    profile = _build_properties(poro)
+    well_events = events if events is not None else pd.DataFrame()
+    date_cols = _fill_events(profile, well_events, as_of_date, logs)
+    _normalize_profiles(date_cols)
+    total = _calc_injection(uwi, profile, date_cols, inj, logs)
+    layers_radius = _calc_radius(uwi, profile, total, logs)
+    contours = _calc_contours(uwi, layers_radius, min_radius, logs)
+    _log(logs, logging.INFO, "%s Созданы контуры ФНВ", uwi)
+    return contours
+
+
+def _assemble_layer_contours(
+    layers: pd.DataFrame,
+    well_contours: list[dict[str, np.ndarray]],
+) -> dict[tuple[str, str], list[np.ndarray]]:
+    if layers.empty:
+        return {}
+    unique_layers = sorted(
+        {
+            (str(cid), str(layer_name))
+            for cid, layer_name in zip(
+                layers["cid"].to_numpy(), layers["layer_name"].to_numpy()
+            )
+            if pd.notna(cid) and pd.notna(layer_name)
+        }
+    )
+    result: dict[tuple[str, str], list[np.ndarray]] = {}
+    for cid, layer_name in unique_layers:
+        contours = [wc[layer_name] for wc in well_contours if layer_name in wc]
+        if contours:
+            result[(cid, layer_name)] = contours
     return result
 
 
-async def _calc_profile(
-    uwi: str,
-    poro: pd.DataFrame,
-    events: pd.DataFrame,
-    min_radius: float,
-    dao: FnvReporter,
-    logger: BoundLogger,
-) -> pd.DataFrame:
-    profile = await _get_profile(poro, events, logger)
-    profile = await _calc_injection(uwi, profile, dao, logger)
-    layers_radius = await _calc_radius(uwi, profile, logger)
-    contours = await _calc_contours(uwi, layers_radius, min_radius, logger)
-    return contours
+async def _load_field_data(
+    dao: FnvReporter, field: UneftFieldDB, alternative: bool
+) -> FnvFieldData:
+    async with asyncio.TaskGroup() as tg:
+        cumwat_task = tg.create_task(dao.cumwat(field.id))
+        layers_task = tg.create_task(dao.layers(field.id))
+    well_names = cumwat_task.result()
+    layers = layers_task.result()
 
+    uwis = well_names["uwi"].tolist() if not well_names.empty else []
+    async with asyncio.TaskGroup() as tg:
+        poro_task = tg.create_task(dao.poro(alternative, uwis))
+        events_task = tg.create_task(dao.events(alternative, uwis))
+        inj_task = tg.create_task(dao.monthly_inj(uwis))
 
-async def _process_well(
-    uwi: str,
-    min_radius: float,
-    alternative: bool,
-    dao: FnvReporter,
-    logger: BoundLogger,
-) -> pd.DataFrame:
-    await logger.ainfo("-" * 160)
-    await logger.ainfo(">>> Скважина: %s", uwi)
-    poro = await dao.poro(alternative, uwi)
-    await logger.ainfo("Пористость: %s", uwi)
-    if not poro.size:
-        raise FnvException("нет пористости")
-    await logger.ainfo("\n%s", poro.to_string())
-    events = await dao.events(alternative, uwi)
-    await logger.ainfo("События: %s", uwi)
-    contours = await _calc_profile(uwi, poro, events, min_radius, dao, logger)
-    await logger.ainfo("%s Созданы контуры ФНВ", uwi)
-    await logger.adebug("%s", contours)
-    return contours
-
-
-async def _make_contours(
-    field: UneftFieldDB,
-    min_radius: float,
-    alternative: bool,
-    dao: FnvReporter,
-    logger: BoundLogger,
-) -> pd.DataFrame:
-    well_names = await dao.cumwat(field.id)
-    await logger.ainfo(
-        "Скважин в ППД: %s Накопленная закачка: от %s м3 до %s м3",
-        well_names["uwi"].count(),
-        well_names["cumwat"].min(),
-        well_names["cumwat"].max(),
+    return FnvFieldData(
+        field_name=field.name,
+        well_names=well_names,
+        layers=layers,
+        poro=poro_task.result(),
+        events=events_task.result(),
+        monthly_inj=inj_task.result(),
     )
-    final_contours = await dao.layers(field.id)
-    final_contours = final_contours.groupby(["cid", "layer_name"]).agg("first")
-    for _, row in well_names.iterrows():
-        uwi = row["uwi"]
-        try:
-            contours = await _process_well(
-                uwi, min_radius, alternative, dao, logger
-            )
-            final_contours = pd.merge(
-                final_contours,
-                contours,
-                how="left",
-                left_index=True,
-                right_index=True,
-            )
-        except FnvException as error:
-            await logger.aexception(
-                "Не обработана скважина: %s : %s", uwi, error
-            )
-    final_contours.fillna(0, inplace=True)
-    await logger.ainfo("-" * 160)
-    await logger.awarning(
-        "%s: cкважин с профилями: %s",
-        field.name,
-        final_contours.columns.size,
-    )
-    await logger.adebug("%s", final_contours)
-    return final_contours
 
 
-async def _save_countours(
-    path: Path, contours: pd.DataFrame, logger: BoundLogger
-) -> None:
-    for layer_index, *layer_row in contours.itertuples():
-        if any(layer_row):
-            fname = (path / "_".join(layer_index)).with_suffix(".txt")
-            async with aiofiles.open(fname, "w", newline="\r\n") as file:
-                await file.write("/\n")  # цикл по контурам
-                for contour in filter(None, layer_row):  # type: ignore
-                    # цикл по точкам внутри контура
-                    await file.writelines(
-                        f"{pointx:.3f} {pointy:.3f}\n"
-                        for pointx, pointy in contour
-                    )
-                    await file.write("/\n")
-    await logger.ainfo("-" * 160)
-    await logger.awarning("Сохранено в %s", path)
+def _flush_logs(logger: BoundLogger, logs: list[FnvLogEntry]) -> None:
+    for entry in logs:
+        logger.log(entry.level, "%s", entry.message)
 
 
-async def fnv_report(
-    task: TaskFNV,
+async def _save_contours(
     path: Path,
-    fnv: FnvReporter,
+    layer_contours: dict[tuple[str, str], list[np.ndarray]],
 ) -> None:
+    for (cid, layer_name), contours in layer_contours.items():
+        fname = (path / f"{cid}_{layer_name}").with_suffix(".txt")
+        async with aiofiles.open(fname, "w", newline="\r\n") as file:
+            await file.write("/\n")
+            for contour in contours:
+                await file.writelines(
+                    f"{pointx:.3f} {pointy:.3f}\n"
+                    for pointx, pointy in contour
+                )
+                await file.write("/\n")
+
+
+def calculate_fnv(
+    data: FnvFieldData,
+    min_radius: float,
+    as_of_date: date,
+) -> FnvResult:
+    """Рассчитать контуры ФНВ и буфер диагностических логов по месторождению.
+
+    Предусловия:
+    - ``data.events`` должна быть предварительно отсортирована по каждому
+      ``uwi`` в порядке ``(date_op ASC, type_action DESC)``, а значения
+      ``type_action`` — нормализованы к ``"PERFORATION"``, ``"SQUEEZE"`` или
+      ``"GDI"``.
+    - События и закачка позже ``as_of_date`` в расчёт не попадают.
+    - Входные ``DataFrame`` не мутируются.
+    """
+    logs: list[FnvLogEntry] = []
+    _log(
+        logs,
+        logging.INFO,
+        "Скважин в ППД: %s Накопленная закачка: от %s м3 до %s м3",
+        data.well_names["uwi"].count(),
+        data.well_names["cumwat"].min(),
+        data.well_names["cumwat"].max(),
+    )
+
+    poro_by_uwi = _index_frames_by_uwi(data.poro)
+    events_by_uwi = _index_frames_by_uwi(data.events)
+    inj_by_uwi = _index_inj_by_uwi(data.monthly_inj)
+
+    well_contours: list[dict[str, np.ndarray]] = []
+    for uwi_val in data.well_names["uwi"].to_numpy():
+        uwi = str(uwi_val)
+        try:
+            contours = _process_well(
+                uwi,
+                poro_by_uwi.get(uwi),
+                events_by_uwi.get(uwi),
+                inj_by_uwi.get(uwi),
+                min_radius,
+                as_of_date,
+                logs,
+            )
+            well_contours.append(contours)
+        except FnvException as error:
+            _log(
+                logs,
+                logging.ERROR,
+                "Не обработана скважина: %s : %s",
+                uwi,
+                error,
+            )
+
+    layer_contours = _assemble_layer_contours(data.layers, well_contours)
+    wells_with_profiles = len(well_contours)
+    _log(logs, logging.INFO, _LOG_SEPARATOR)
+    _log(
+        logs,
+        logging.WARNING,
+        "%s: скважин с профилями: %s",
+        data.field_name,
+        wells_with_profiles,
+    )
+    return FnvResult(
+        layer_contours=layer_contours,
+        wells_with_profiles=wells_with_profiles,
+        logs=logs,
+    )
+
+
+async def fnv_report(task: TaskFNV, path: Path, deps: FnvDeps) -> None:
     result_path = path / task.field.name
     # каталог создаём до try: иначе ошибка mkdir уйдёт в finally и
     # make_archive упадёт с FileNotFoundError, затерев исходный traceback
@@ -400,10 +609,19 @@ async def fnv_report(
                 await logger.awarning("Field = %s", task.field.name)
                 await logger.awarning("Min radius = %s", task.min_radius)
                 await logger.awarning("Alternative = %s", task.alternative)
-                contours = await _make_contours(
-                    task.field, task.min_radius, task.alternative, fnv, logger
+                field_data = await _load_field_data(
+                    deps.dao, task.field, task.alternative
                 )
-                await _save_countours(result_path, contours, logger)
+                result = await deps.pool.run(
+                    calculate_fnv,
+                    field_data,
+                    task.min_radius,
+                    date.today(),
+                )
+                await asyncio.to_thread(_flush_logs, logger, result.logs)
+                await _save_contours(result_path, result.layer_contours)
+                await logger.ainfo(_LOG_SEPARATOR)
+                await logger.awarning("Сохранено в %s", result_path)
                 await logger.awarning("Finish")
             except Exception:
                 # лог с трейсбеком остаётся в архиве, но задача должна
@@ -414,4 +632,4 @@ async def fnv_report(
                 )
                 raise
     finally:
-        make_archive(str(path), "zip", root_dir=path)
+        await asyncio.to_thread(make_archive, str(path), "zip", root_dir=path)

@@ -4,10 +4,11 @@ from types import TracebackType
 from typing import Any, Self
 
 import pandas as pd
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine, event, literal, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.sql.expression import CompoundSelect, Select
 
+from app.infrastructure.db.dao.sql.reporters.fnv import FnvReporter
 from app.infrastructure.db.dao.sql.reporters.ofm import OfmBaseDAO
 
 
@@ -142,3 +143,27 @@ class StubOfmReporterMock(OfmBaseDAO):
         ],
     ) -> dict[str, pd.DataFrame]:
         return await self._query_all(queries)
+
+
+class StubFnvReporterMock(FnvReporter):
+    """Заглушка ``FnvReporter`` с записью чанков ``uwis`` без БД."""
+
+    def __init__(self, response: pd.DataFrame | None = None) -> None:
+        self._poro = select(literal(1))
+        self._poro_alt = select(literal(2))
+        self._events = select(literal(3))
+        self._events_alt = select(literal(4))
+        self._monthly_inj = select(literal(5))
+        self._response = response
+        self.calls: list[tuple[Select | CompoundSelect, list[str]]] = []
+
+    async def _perform_query(
+        self,
+        queryset: Select | CompoundSelect,
+        params: Mapping[str, Any] | None = None,
+    ) -> pd.DataFrame:
+        uwis = list(params["uwis"]) if params and "uwis" in params else []
+        self.calls.append((queryset, uwis))
+        if self._response is not None:
+            return self._response.copy()
+        return pd.DataFrame({"uwi": uwis})

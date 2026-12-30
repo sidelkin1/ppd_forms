@@ -1,5 +1,5 @@
 from .compensation import compensation_report
-from .fnv import fnv_report
+from .fnv import FnvDeps, fnv_report
 from .inj_loss import InjLossDeps, inj_loss_report
 from .isobar import IsobarDeps, isobar_report
 from .matbal import MatbalDeps, matbal_report
@@ -24,6 +24,7 @@ from .well_test import (
 )
 
 __all__ = (
+    "FnvDeps",
     "InjLossDeps",
     "IsobarDeps",
     "MatbalDeps",

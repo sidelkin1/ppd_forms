@@ -17,6 +17,11 @@ from app.infrastructure.db.dao.sql.reporters import (
     OppPerYearReporter,
     OwcRespReporter,
 )
+from app.infrastructure.db.dao.sql.reporters.fnv import (
+    EVENT_COLUMNS,
+    MONTHLY_INJ_COLUMNS,
+    PORO_COLUMNS,
+)
 from app.infrastructure.files.dao.reporters import (
     WellTestReporter as FileWellTestReporter,
 )
@@ -141,23 +146,27 @@ class FnvMock(FnvReporter):
             "prof": [0, 0, 0, 0, 0, 0],
         },
     }
-    fake_totwat = {
+    fake_monthly_inj = {
         "F1W1": {
-            "1900-01-01..2000-01-01": None,
-            "2000-01-01..2001-01-01": 100,
-            "2001-01-01..2002-01-01": 200,
-            "2002-01-01..2003-01-01": 100,
-            "2003-01-01..2004-01-01": 50,
-            "2004-01-01..2010-01-01": 0,
+            "dat_rep": [
+                datetime(2000, 6, 1),
+                datetime(2001, 6, 1),
+                datetime(2002, 6, 1),
+                datetime(2003, 6, 1),
+                datetime(2004, 6, 1),
+            ],
+            "water": [100.0, 200.0, 100.0, 50.0, 0.0],
         },
         "F1W2": {
-            "1900-01-01..2000-01-01": None,
-            "2000-01-01..2001-01-01": 10,
-            "2001-01-01..2002-01-01": 10,
-            "2002-01-01..2003-01-01": 10,
-            "2003-01-01..2004-01-01": 10,
-            "2004-01-01..2005-01-01": 10,
-            "2005-01-01..2010-01-01": 0,
+            "dat_rep": [
+                datetime(2000, 6, 1),
+                datetime(2001, 6, 1),
+                datetime(2002, 6, 1),
+                datetime(2003, 6, 1),
+                datetime(2004, 6, 1),
+                datetime(2005, 6, 1),
+            ],
+            "water": [10.0, 10.0, 10.0, 10.0, 10.0, 0.0],
         },
     }
 
@@ -170,17 +179,112 @@ class FnvMock(FnvReporter):
     async def layers(self, field_id: int) -> pd.DataFrame:
         return pd.DataFrame(self.fake_layers[field_id])
 
-    async def poro(self, alternative: bool, uwi: str) -> pd.DataFrame:
-        return pd.DataFrame(self.fake_poro[uwi])
+    async def poro(
+        self, alternative: bool, uwis: Sequence[str]
+    ) -> pd.DataFrame:
+        frames = [
+            pd.DataFrame(self.fake_poro[uwi]).assign(uwi=uwi)
+            for uwi in uwis
+            if uwi in self.fake_poro
+        ]
+        if not frames:
+            return pd.DataFrame(columns=list(PORO_COLUMNS))
+        return pd.concat(frames, ignore_index=True)
 
-    async def events(self, alternative: bool, uwi: str) -> pd.DataFrame:
-        return pd.DataFrame(self.fake_events[uwi]).sort_values(
-            ["date_op", "type_action"], ascending=[True, False]
+    async def events(
+        self, alternative: bool, uwis: Sequence[str]
+    ) -> pd.DataFrame:
+        frames = [
+            pd.DataFrame(self.fake_events[uwi])
+            .sort_values(["date_op", "type_action"], ascending=[True, False])
+            .assign(uwi=uwi)
+            for uwi in uwis
+            if uwi in self.fake_events
+        ]
+        if not frames:
+            return pd.DataFrame(columns=list(EVENT_COLUMNS))
+        return pd.concat(frames, ignore_index=True)
+
+    async def monthly_inj(self, uwis: Sequence[str]) -> pd.DataFrame:
+        frames = [
+            pd.DataFrame(self.fake_monthly_inj[uwi]).assign(uwi=uwi)
+            for uwi in uwis
+            if uwi in self.fake_monthly_inj
+        ]
+        if not frames:
+            return pd.DataFrame(columns=list(MONTHLY_INJ_COLUMNS))
+        return pd.concat(frames, ignore_index=True)
+
+
+class CustomFnvMock(FnvReporter):
+    """Управляемый in-memory мок ``FnvReporter`` со счётчиком вызовов."""
+
+    def __init__(
+        self,
+        *,
+        cumwat: pd.DataFrame,
+        layers: pd.DataFrame,
+        poro: pd.DataFrame | None = None,
+        events: pd.DataFrame | None = None,
+        monthly_inj: pd.DataFrame | None = None,
+        fail_on: str | None = None,
+    ) -> None:
+        self._cumwat_df = cumwat
+        self._layers_df = layers
+        self._poro_df = (
+            poro
+            if poro is not None
+            else pd.DataFrame(columns=list(PORO_COLUMNS))
         )
+        self._events_df = (
+            events
+            if events is not None
+            else pd.DataFrame(columns=list(EVENT_COLUMNS))
+        )
+        self._monthly_inj_df = (
+            monthly_inj
+            if monthly_inj is not None
+            else pd.DataFrame(columns=list(MONTHLY_INJ_COLUMNS))
+        )
+        self._fail_on = fail_on
+        self.calls: list[str] = []
+        self.alternative_calls: list[tuple[str, bool]] = []
 
-    async def totwat(self, uwi: str, date_from: str, date_to: str) -> float:
-        totwat = self.fake_totwat[uwi].get(f"{date_from}..{date_to}")
-        return totwat or 0
+    async def cumwat(self, field_id: int) -> pd.DataFrame:
+        self.calls.append("cumwat")
+        if self._fail_on == "cumwat":
+            raise RuntimeError("boom in cumwat")
+        return self._cumwat_df.copy()
+
+    async def layers(self, field_id: int) -> pd.DataFrame:
+        self.calls.append("layers")
+        return self._layers_df.copy()
+
+    async def poro(
+        self, alternative: bool, uwis: Sequence[str]
+    ) -> pd.DataFrame:
+        self.calls.append("poro")
+        self.alternative_calls.append(("poro", alternative))
+        if not uwis or self._poro_df.empty:
+            return pd.DataFrame(columns=list(PORO_COLUMNS))
+        return self._poro_df[self._poro_df["uwi"].isin(uwis)].copy()
+
+    async def events(
+        self, alternative: bool, uwis: Sequence[str]
+    ) -> pd.DataFrame:
+        self.calls.append("events")
+        self.alternative_calls.append(("events", alternative))
+        if not uwis or self._events_df.empty:
+            return pd.DataFrame(columns=list(EVENT_COLUMNS))
+        return self._events_df[self._events_df["uwi"].isin(uwis)].copy()
+
+    async def monthly_inj(self, uwis: Sequence[str]) -> pd.DataFrame:
+        self.calls.append("monthly_inj")
+        if not uwis or self._monthly_inj_df.empty:
+            return pd.DataFrame(columns=list(MONTHLY_INJ_COLUMNS))
+        return self._monthly_inj_df[
+            self._monthly_inj_df["uwi"].isin(uwis)
+        ].copy()
 
 
 class OwcRespMock(OwcRespReporter):

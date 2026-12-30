@@ -35,6 +35,7 @@ from app.core.services.entrypoints.handlers.reports import (
     create_owc_resp_report,
 )
 from app.core.services.reports import (
+    FnvDeps,
     InjLossDeps,
     IsobarDeps,
     MatrixDeps,
@@ -439,6 +440,7 @@ async def test_isobar_local_queries(reporters: ReporterFactoryMock):
 @pytest.mark.asyncio(scope="session")
 async def test_fnv_report(
     reporters: ReporterFactoryMock,
+    process_pool: ProcessPoolManager,
     tmp_path: Path,
     result_dir: Path,
     caplog,
@@ -455,7 +457,8 @@ async def test_fnv_report(
         min_radius=0,
         alternative=False,
     )
-    await fnv_report(task, tmp_path, reporters.fnv())
+    deps = FnvDeps(dao=reporters.fnv(), pool=process_pool)
+    await fnv_report(task, tmp_path, deps)
     parts = ["/".join(file.parts[-2:]) for file in fnv_dir.glob("*/*.txt")]
     _, mismatch, errors = cmpfiles(tmp_path, fnv_dir, parts)
     assert not mismatch

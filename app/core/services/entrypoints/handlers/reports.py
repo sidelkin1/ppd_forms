@@ -20,6 +20,7 @@ from app.core.models.enums import LossMode
 from app.core.services.entrypoints.context import get_context
 from app.core.services.entrypoints.registry import WorkRegistry
 from app.core.services.reports import (
+    FnvDeps,
     InjLossDeps,
     IsobarDeps,
     MatbalDeps,
@@ -133,10 +134,10 @@ async def create_fnv_report(
     response: FnvResponse, ctx: dict[str, Any]
 ) -> None:
     wc = get_context(ctx)
-    dao = wc.reporters.fnv()
+    deps = FnvDeps(dao=wc.reporters.fnv(), pool=wc.pool)
     limit = concurrency_limit("fnv", wc.app_config.fnv_concurrency)
     async with limit:
-        await fnv_report(response.task, wc.result_dir(response.job), dao)
+        await fnv_report(response.task, wc.result_dir(response.job), deps)
 
 
 async def create_matbal_report(

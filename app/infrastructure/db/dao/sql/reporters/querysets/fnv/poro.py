@@ -7,6 +7,7 @@ from app.infrastructure.db.models.ofm.unofm import HeaderId, LayersPty
 def _select_poro(porosity: MappedColumn) -> Select:
     return (
         select(
+            LayersPty.uwi,
             LayersPty.layer_name,
             LayersPty.cid,
             HeaderId.xcoord,
@@ -25,19 +26,20 @@ def _select_poro(porosity: MappedColumn) -> Select:
             and_(LayersPty.uwi == HeaderId.uwi, LayersPty.cid == HeaderId.cid),
         )
         .where(
-            LayersPty.uwi == bindparam("uwi"),
+            LayersPty.uwi.in_(bindparam("uwis", expanding=True)),
             LayersPty.h_eff.is_not(None),
             LayersPty.h_eff > 0,
             porosity.is_not(None),
             LayersPty.numv.in_((1, 3)),
         )
         .group_by(
+            LayersPty.uwi,
             LayersPty.layer_name,
             LayersPty.cid,
             HeaderId.xcoord,
             HeaderId.ycoord,
         )
-        .order_by("ktop")
+        .order_by(LayersPty.uwi, "ktop")
     )
 
 
